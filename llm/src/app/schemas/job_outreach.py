@@ -21,6 +21,11 @@ class ComposeJobOutreachRequest(Strict):
     mode: Literal["analyze", "analyze_and_send"]
 
 
+class RegenerateJobOutreachRequest(Strict):
+    notes: Optional[str] = Field(default=None, max_length=2000)
+    resume_id: Optional[UUID] = None
+
+
 class SendJobOutreachRequest(Strict):
     automatic: bool = False
     duplicate_confirmation_token: Optional[str] = Field(default=None, max_length=200_000)
