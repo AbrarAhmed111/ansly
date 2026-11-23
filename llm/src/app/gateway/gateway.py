@@ -68,6 +68,10 @@ class LLMGateway:
         """Returns deployments that are configured and not in cooldown."""
         return [d for d in self.deployments if d.is_available]
 
+    def timeout_for(self, stage: str) -> float:
+        """Per-call timeout: the default, or longer for stages that send a large prompt (token_budget.STAGE_TIMEOUT)."""
+        return max(self.timeout, token_budget.STAGE_TIMEOUT.get(stage, 0))
+
     @staticmethod
     def model_for(deployment: ProviderDeployment, stage: str) -> str:
         """The deployment's model, or ANTHROPIC_FAST_MODEL for fast-tier stages on Anthropic when it is set (see
@@ -97,7 +101,7 @@ class LLMGateway:
                 messages,
                 max_tokens=max(max_tokens or 0, settings.ANTHROPIC_MAX_TOKENS),
                 effort=token_budget.effort_for(stage, settings.ANTHROPIC_EFFORT),
-                timeout=self.timeout,
+                timeout=self.timeout_for(stage),
                 max_retries=self.max_retries,
                 model=self.model_for(deployment, stage),
             )
@@ -107,7 +111,7 @@ class LLMGateway:
             messages,
             temperature=temperature,
             max_tokens=max_tokens,
-            timeout=self.timeout,
+            timeout=self.timeout_for(stage),
             max_retries=self.max_retries,
         )
 

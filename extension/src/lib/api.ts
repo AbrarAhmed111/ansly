@@ -57,11 +57,12 @@ export async function apiRequest<T>(
   method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
   path: string,
   body?: unknown,
+  options: { timeoutMs?: number } = {},
 ): Promise<Result<T>> {
   const fetchImpl = deps.fetchImpl ?? fetch
   const call = async (session: ExtensionSession) => {
     const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), TIMEOUT_MS)
+    const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? TIMEOUT_MS)
     try {
       return await fetchImpl(`${API_URL}${path}`, {
         method,

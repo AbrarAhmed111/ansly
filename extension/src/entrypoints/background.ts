@@ -1,5 +1,6 @@
 import type { AnswerResponse, ExtensionSession, MatchSavedAnswerResponse, ResolveAnswerResponse, TailoringDownloadResponse } from '@ansly/types'
 import { apiRequest, type ApiDeps } from '@/lib/api'
+import { whileAlive } from '@/lib/keepalive'
 import { WEB_URL } from '@/lib/config'
 import {
   isRequest,
@@ -99,6 +100,9 @@ type Handlers = {
   [K in RequestType]: (payload: RequestMap[K]['payload'], sender: Sender) => Promise<Result<RequestMap[K]['response']>>
 }
 
+/** One agent step is a large model call; give it longer than ordinary requests. */
+const AGENT_STEP_TIMEOUT_MS = 150_000
+
 const noTab = { ok: false as const, error: { code: 'bad_request' as const, message: 'The Apply Agent runs in a browser tab.' } }
 
 const handlers: Handlers = {
@@ -184,7 +188,8 @@ const handlers: Handlers = {
     apiRequest(deps, 'POST', `/api/v1/applications/${encodeURIComponent(id)}/status`, request),
   completeApplication: ({ id, request }) =>
     apiRequest(deps, 'POST', `/api/v1/applications/${encodeURIComponent(id)}/outcome`, request),
-  agentStep: (payload) => apiRequest(deps, 'POST', '/api/v1/applications/agent/step', payload),
+  agentStep: (payload) =>
+    apiRequest(deps, 'POST', '/api/v1/applications/agent/step', payload, { timeoutMs: AGENT_STEP_TIMEOUT_MS }),
   async agentGetRun(_payload, sender) {
     const tabId = sender.tab?.id
     if (tabId == null) return noTab
@@ -237,7 +242,10 @@ export default defineBackground(() => {
     const { type, payload } = message as Request
     const handler = handlers[type] as (p: unknown, sender: Sender) => Promise<Result<unknown>>
     if (!handler) return undefined
-    return handler(payload, sender as Sender).catch((e: unknown) => ({
+    // Long requests (an Apply Agent step) must not outlive the worker's idle timeout.
+    return whileAlive(() => handler(payload, sender as Sender), {
+      ping: () => browser.runtime.getPlatformInfo(),
+    }).catch((e: unknown) => ({
       ok: false,
       error: { code: 'server', message: e instanceof Error ? e.message : String(e) },
     }))

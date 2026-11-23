@@ -99,7 +99,11 @@ FAST_MODEL_STAGES = {stage for stage, tier in STAGE_TIER.items() if tier == FAST
 EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"]
 STAGE_EFFORT: Dict[str, str] = {JOB_ANALYSIS: "low", MATCHING: "low", VALIDATION: "low", ADAPTATION: "low",
                                 REWRITE: "low", LEAD_ROLE: "low", RESUME_MATCH: "low", LEAD_CLEANUP: "low",
-                                APPLY_AGENT: "medium"}
+                                APPLY_AGENT: "low"}
+
+# Stages whose single call routinely needs longer than GATEWAY_TIMEOUT_SECONDS: the Apply Agent sends a whole page
+# snapshot every step. Seconds; the configured timeout still applies when it is longer.
+STAGE_TIMEOUT: Dict[str, float] = {APPLY_AGENT: 75.0}
 
 
 def effort_for(stage: str, configured: str) -> str:
