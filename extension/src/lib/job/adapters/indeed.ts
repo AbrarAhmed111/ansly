@@ -7,6 +7,22 @@ import { cleanText, visibleText } from '../../detection/question'
 import { largestDescriptionBlock } from '../json-ld'
 import type { DetectedJob } from '../types'
 
+const APPLICATION_TITLE = [
+  '[data-testid*="job-title" i]',
+  '[data-testid*="jobTitle" i]',
+  '[class*="job-title" i]',
+  '[class*="jobTitle" i]',
+  'h1',
+]
+const APPLICATION_COMPANY = [
+  '[data-testid*="company" i]',
+  '[data-automation-id*="company" i]',
+  '[class*="company-name" i]',
+  '[class*="companyName" i]',
+  '[class*="employer-name" i]',
+]
+const APPLICATION_STEP_TITLE = /^(application|apply(?: now)?|apply for (?:this )?job|indeed apply|resume|resume selection|select a resume|tell us about yourself|about you|personal information|contact information|application questions|review(?: your application)?|complete your application|continue|step \d+(?: of \d+)?)$/i
+
 const TITLE = [
   '[data-testid="jobsearch-JobInfoHeader-title"]',
   'h1.jobsearch-JobInfoHeader-title',
@@ -62,9 +78,79 @@ export function isIndeedJob(url: URL): boolean {
   )
 }
 
+export function isIndeedApplicationPage(url: URL): boolean {
+  return url.hostname === 'smartapply.indeed.com' && url.pathname.startsWith('/beta/indeedapply/')
+}
+
 export function indeedJobUrl(url: URL): string {
   const id = url.searchParams.get('vjk') ?? url.searchParams.get('jk')
   return id ? `${url.origin}/viewjob?jk=${encodeURIComponent(id)}` : `${url.origin}${url.pathname}`
+}
+
+export function indeedApplicationJobUrl(url: URL): string {
+  const pingback = url.searchParams.get('pingbackUrl')
+  if (pingback) {
+    try {
+      const pingbackUrl = new URL(pingback)
+      const id = pingbackUrl.searchParams.get('jk')
+      if (id) {
+        const country = pingbackUrl.searchParams.get('co')?.toLowerCase()
+        const host = country && /^[a-z]{2}$/.test(country) ? `${country}.indeed.com` : 'www.indeed.com'
+        return `https://${host}/viewjob?jk=${encodeURIComponent(id)}`
+      }
+    } catch {
+      // Fall through to the stable SmartApply identifier when pingbackUrl is absent or malformed.
+    }
+  }
+
+  const applicationId = url.searchParams.get('indeedApplyableJobId')
+  const query = applicationId ? `?indeedApplyableJobId=${encodeURIComponent(applicationId)}` : ''
+  return `https://smartapply.indeed.com${url.pathname}${query}`
+}
+
+export function indeedApplicationSessionKey(url: URL, job: Pick<DetectedJob, 'title' | 'company'>): string {
+  const applicationId = url.searchParams.get('indeedApplyableJobId')
+  if (applicationId) return `application:${applicationId}`
+  const pingback = url.searchParams.get('pingbackUrl')
+  if (pingback) {
+    try {
+      const jobId = new URL(pingback).searchParams.get('jk')
+      if (jobId) return `job:${jobId}`
+    } catch {
+      // Use the generic application key when the URL does not contain a readable job ID.
+    }
+  }
+  const title = job.title.trim().toLowerCase()
+  const company = job.company.trim().toLowerCase()
+  if ((title && title !== 'selected indeed job') || company) return `job:${title}|${company}`
+  return 'application:unknown'
+}
+
+function applicationTitle(doc: Document): string {
+  for (const selector of APPLICATION_TITLE) {
+    for (const element of doc.querySelectorAll<HTMLElement>(selector)) {
+      const title = cleanText(visibleText(element))
+      if (title && title.length <= 300 && !APPLICATION_STEP_TITLE.test(title)) return title
+    }
+  }
+  return 'Selected Indeed job'
+}
+
+function applicationCompany(doc: Document): string {
+  const company = first(doc, APPLICATION_COMPANY)
+  return /^indeed(?: apply)?$/i.test(company) ? '' : company
+}
+
+export function fromIndeedApplication(doc: Document, url: URL): DetectedJob | null {
+  if (!isIndeedApplicationPage(url)) return null
+  return {
+    title: applicationTitle(doc),
+    company: applicationCompany(doc),
+    location: null,
+    employmentType: null,
+    description: '',
+    source: 'indeed',
+  }
 }
 
 export function fromIndeed(doc: Document, url: URL, withDescription: boolean): DetectedJob | null {

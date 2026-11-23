@@ -33,6 +33,8 @@ const PROFILE_LABELS: Record<ProfileKey, string> = {
   full_name: 'name', first_name: 'first name', last_name: 'last name', email: 'email', phone: 'phone number',
   location: 'location', city: 'location', headline: 'headline', linkedin: 'LinkedIn URL', github: 'GitHub URL',
   website: 'website', portfolio: 'portfolio URL', current_company: 'current role', current_title: 'current role',
+  work_authorization: 'work authorization', requires_sponsorship: 'visa sponsorship', notice_period: 'notice period',
+  salary_expectation: 'salary expectation', willing_to_relocate: 'relocation preference', preferred_work_mode: 'preferred work mode',
 }
 
 const STATUS_LABELS: Partial<Record<RowStatus, string>> = {
@@ -105,6 +107,7 @@ export function Panel({ fields, ignoredCount, defaults, useJobDescription, getJo
   const [tone, setTone] = useState<AnswerTone>(defaults.tone)
   const [overwrite, setOverwrite] = useState(defaults.overwriteFilled)
   const [running, setRunning] = useState(false)
+  const [filling, setFilling] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [learning, setLearning] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null })
   const [progress, setProgress] = useState<Progress>(null)
@@ -231,7 +234,10 @@ export function Panel({ fields, ignoredCount, defaults, useJobDescription, getJo
   }, [run, running])
 
   async function fillSelected(only?: Set<string>) {
+    if (filling) return
+    setFilling(true)
     let filled = 0
+    try {
     for (const f of fields) {
       if (only && !only.has(f.id)) continue
       const row = rowsRef.current[f.id]
@@ -242,6 +248,9 @@ export function Panel({ fields, ignoredCount, defaults, useJobDescription, getJo
     if (filled) {
       setBanner(`${filled} field${filled === 1 ? '' : 's'} filled. Review the form, then submit it yourself.`)
       void send('track', { kind: 'fill_all_completed', category: null })
+    }
+    } finally {
+      setFilling(false)
     }
   }
 
@@ -411,12 +420,12 @@ export function Panel({ fields, ignoredCount, defaults, useJobDescription, getJo
         <div className="footer-actions">
           {filled.length > 0 && <button className="btn" disabled={running} onClick={undoAll}>Undo all</button>}
           {selected.length > 0 && !running ? (
-            <button className="btn primary" onClick={() => void fillSelected()}>
-              Fill {selected.length} {selected.every(({ row }) => row.status === 'ready') ? 'ready ' : ''}answer{selected.length === 1 ? '' : 's'}
+            <button className="btn primary" aria-busy={filling} disabled={filling} onClick={() => void fillSelected()}>
+              {filling ? 'Filling...' : `Fill ${selected.length} ${selected.every(({ row }) => row.status === 'ready') ? 'ready ' : ''}answer${selected.length === 1 ? '' : 's'}`}
             </button>
           ) : (
-            <button className="btn primary" disabled={running || fields.length === 0} onClick={() => void prepare()}>
-              {running ? 'Preparing…' : defaults.reviewBeforeFill ? (prepared ? 'Prepare the rest' : 'Prepare answers') : 'Fill all'}
+            <button className="btn primary" aria-busy={running} disabled={running || fields.length === 0} onClick={() => void prepare()}>
+              {running ? 'Preparing...' : defaults.reviewBeforeFill ? (prepared ? 'Prepare the rest' : 'Prepare answers') : 'Fill all'}
             </button>
           )}
         </div>

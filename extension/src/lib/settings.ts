@@ -24,6 +24,8 @@ export interface Settings {
   offerTailoring: boolean
   /** Normal asks on uncertainty; aggressive makes the best supported decision without inventing facts. */
   applicationAgentMode: ApplicationAgentMode
+  /** Never submit a website application unless the user explicitly enables it. */
+  automaticSubmissionEnabled: boolean
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -38,6 +40,7 @@ export const DEFAULT_SETTINGS: Settings = {
   detectionDebug: false,
   offerTailoring: true,
   applicationAgentMode: 'normal',
+  automaticSubmissionEnabled: false,
 }
 
 export const settingsItem = storage.defineItem<Settings>('sync:settings', {

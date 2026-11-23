@@ -10,6 +10,7 @@ import { getStatus, type ExtensionStatus, type StatusCheck } from '@/lib/status'
 import { buildLabel, diskBuild, isUnpacked, reloadExtension, RUNNING_BUILD } from '@/lib/update'
 import { Brand, Icon, IconTile } from '@/components/brand'
 import { Sites } from './Sites'
+import { injectIntoTab } from '@/lib/sites'
 
 const LABELS: Record<StatusCheck['status'], string> = {
   ok: 'Connected',
@@ -78,6 +79,7 @@ export default function App() {
   const [collection, setCollection] = useState<CollectionResult | null>(null)
   const [collecting, setCollecting] = useState<CollectionProgress | null>(null)
   const [collectionError, setCollectionError] = useState<string | null>(null)
+  const [applyError, setApplyError] = useState<string | null>(null)
 
   const loadConnection = () => {
     setConnectionError(null)
@@ -135,6 +137,42 @@ export default function App() {
     } finally {
       setCollecting(null)
     }
+  }
+
+  /** Opens the Apply Agent on the current page (injecting Ansly once if the site isn't enabled). */
+  const startApplyAgent = async () => {
+    setApplyError(null)
+    const [tab] = await browser.tabs.query({ active: true, currentWindow: true })
+    if (tab?.id == null || !tab.url?.startsWith('http')) {
+      setApplyError('Open a job posting or application page first.')
+      return
+    }
+    const message = { ansly: true, type: 'startApplyAgent' } as const
+    const ask = async () => {
+      try {
+        return Boolean(await browser.tabs.sendMessage(tab.id!, message, { frameId: 0 }))
+      } catch {
+        return false
+      }
+    }
+    if (!(await ask())) {
+      try {
+        await injectIntoTab(tab.id)
+      } catch {
+        setApplyError('Ansly cannot run on this page.')
+        return
+      }
+      let opened = false
+      for (let attempt = 0; attempt < 15 && !opened; attempt++) {
+        await new Promise((resolve) => setTimeout(resolve, 200))
+        opened = await ask()
+      }
+      if (!opened) {
+        setApplyError('Ansly could not open on this page. Reload it and try again.')
+        return
+      }
+    }
+    window.close()
   }
 
   const onLinkedInPostSearch = isLinkedInPostSearchUrl(activeTabUrl)
@@ -313,6 +351,27 @@ export default function App() {
         </section>
       )}
 
+      {connected && /^https?:/.test(activeTabUrl) && !onLinkedInPostSearch && (
+        <section className="card" aria-label="Apply Agent">
+          <div className="card-head">
+            <IconTile icon="sparkles" tone="accent" />
+            <div className="card-head-text">
+              <h2>Apply Agent</h2>
+              <p className="muted">Let Ansly complete the application on this page for you.</p>
+            </div>
+          </div>
+          {applyError && (
+            <p role="alert" className="alert t-danger">
+              <Icon name="alert" size={15} />
+              <span>{applyError}</span>
+            </p>
+          )}
+          <div className="actions">
+            <button className="btn primary" onClick={() => void startApplyAgent()}>Apply with Ansly</button>
+          </div>
+        </section>
+      )}
+
       <Sites />
 
       {settings && (
@@ -352,6 +411,14 @@ export default function App() {
                 <option value="normal">Normal Mode</option>
                 <option value="aggressive">Aggressive Mode</option>
               </select>
+            </label>
+            <label className="row">
+              <span>Allow automatic final submission</span>
+              <input
+                type="checkbox"
+                checked={settings.automaticSubmissionEnabled}
+                onChange={(e) => void patch({ automaticSubmissionEnabled: e.target.checked })}
+              />
             </label>
             <label className="row">
               <span>Default length</span>

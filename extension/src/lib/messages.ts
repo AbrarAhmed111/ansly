@@ -46,7 +46,10 @@ import type {
   AuthorizeApplicationRequest,
   ApplicationStatusRequest,
   ApplicationOutcomeRequest,
+  AgentStepRequest,
+  AgentStepResponse,
 } from '@ansly/types'
+import type { AgentRun } from './agent/runner'
 import type { ProfileSummary } from './profile-summary'
 import type { LinkedInPostPreview } from './leads/linkedin-posts'
 import type { Settings } from './settings'
@@ -126,6 +129,12 @@ export interface RequestMap {
   authorizeApplication: { payload: { id: string; request: AuthorizeApplicationRequest }; response: ApplicationRun }
   setApplicationStatus: { payload: { id: string; request: ApplicationStatusRequest }; response: ApplicationRun }
   completeApplication: { payload: { id: string; request: ApplicationOutcomeRequest }; response: ApplicationRun }
+  /** One Apply Agent reasoning step over the current page snapshot. */
+  agentStep: { payload: AgentStepRequest; response: AgentStepResponse }
+  /** The Apply Agent run of the sender's tab (it survives page loads and follows new tabs it opens). */
+  agentGetRun: { payload: null; response: AgentRun | null }
+  agentSaveRun: { payload: AgentRun; response: null }
+  agentClearRun: { payload: null; response: null }
 }
 
 export type RequestType = keyof RequestMap
@@ -144,6 +153,8 @@ export type TabMessage =
   | { ansly: true; type: 'contextAnswer' }
   /** Explicit popup action; reads only posts already loaded in a LinkedIn content-search page. */
   | { ansly: true; type: 'collectLinkedInPosts' }
+  /** Popup "Apply with Ansly": opens the Apply Agent on this page, even where no job was detected. */
+  | { ansly: true; type: 'startApplyAgent' }
 
 export function isRequest(message: unknown): message is Request {
   return typeof message === 'object' && message !== null && (message as Request).ansly === true && 'type' in message

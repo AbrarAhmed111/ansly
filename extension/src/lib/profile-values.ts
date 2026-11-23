@@ -28,6 +28,12 @@ export function profileValues(profile: Profile | null, experiences: Experience[]
     portfolio: profile.links?.portfolio ?? profile.links?.website,
     current_company: current?.company,
     current_title: current?.title ?? profile.headline ?? undefined,
+    work_authorization: profile.work_authorization ?? undefined,
+    requires_sponsorship: profile.requires_sponsorship == null ? undefined : (profile.requires_sponsorship ? 'Yes' : 'No'),
+    notice_period: profile.notice_period ?? undefined,
+    salary_expectation: profile.salary_expectation ?? undefined,
+    willing_to_relocate: profile.willing_to_relocate == null ? undefined : (profile.willing_to_relocate ? 'Yes' : 'No'),
+    preferred_work_mode: profile.preferred_work_mode ?? undefined,
   }
   return Object.fromEntries(Object.entries(values).filter(([, v]) => typeof v === 'string' && v.trim())) as ProfileValues
 }

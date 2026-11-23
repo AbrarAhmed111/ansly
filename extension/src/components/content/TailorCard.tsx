@@ -238,7 +238,9 @@ export function TailorCard({
           <>
             <span className="spacer" />
             <button className="btn" onClick={onDismiss}>Not now</button>
-            <button className="btn primary" onClick={() => void tailor()}>Tailor Resume</button>
+            <button className="btn primary" aria-busy={busy} disabled={busy} onClick={() => void tailor()}>
+              {state.step === 'offer' ? 'Tailor Resume' : 'Tailoring...'}
+            </button>
           </>
         )}
         {state.step === 'no_master' && (

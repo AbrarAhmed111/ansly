@@ -40,6 +40,8 @@ LEAD_ROLE = "lead_role"
 RESUME_MATCH = "resume_match"
 LEAD_EMAIL = "lead_email"
 LEAD_CLEANUP = "lead_cleanup"
+# Apply Agent: one step over a live application page (indexed page snapshot + candidate profile).
+APPLY_AGENT = "apply_agent"
 EMBEDDING_QUERY = "embedding_query"
 EMBEDDING_PROFILE = "embedding_profile"
 EMBEDDING_STAGES = {EMBEDDING_QUERY, EMBEDDING_PROFILE}
@@ -72,6 +74,7 @@ BUDGETS: Dict[str, Budget] = {
     LEAD_EMAIL: Budget(input=2500, output=700),
     # One call classifies up to 20 leads (leads/cleanup.py).
     LEAD_CLEANUP: Budget(input=9000, output=2600),
+    APPLY_AGENT: Budget(input=16000, output=2500),
 }
 
 
@@ -90,12 +93,13 @@ FAST, STRONG = "fast", "strong"
 STAGE_TIER: Dict[str, str] = {
     JOB_ANALYSIS: FAST, VALIDATION: FAST, LEAD_ROLE: FAST, RESUME_MATCH: FAST, LEAD_EMAIL: STRONG, LEAD_CLEANUP: FAST, ADAPTATION: FAST, ANSWER_SIMPLE: FAST, REWRITE: FAST,
     RESUME_PARSE: STRONG, MATCHING: STRONG, TAILORING: STRONG, TAILORING_SUMMARY: STRONG, ANSWER: STRONG, ANSWER_COMPLEX: STRONG,
-    ANSWER_BATCH: STRONG, REGENERATION: STRONG,
+    ANSWER_BATCH: STRONG, REGENERATION: STRONG, APPLY_AGENT: STRONG,
 }
 FAST_MODEL_STAGES = {stage for stage, tier in STAGE_TIER.items() if tier == FAST}
 EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"]
 STAGE_EFFORT: Dict[str, str] = {JOB_ANALYSIS: "low", MATCHING: "low", VALIDATION: "low", ADAPTATION: "low",
-                                REWRITE: "low", LEAD_ROLE: "low", RESUME_MATCH: "low", LEAD_CLEANUP: "low"}
+                                REWRITE: "low", LEAD_ROLE: "low", RESUME_MATCH: "low", LEAD_CLEANUP: "low",
+                                APPLY_AGENT: "medium"}
 
 
 def effort_for(stage: str, configured: str) -> str:

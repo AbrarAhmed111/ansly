@@ -8,6 +8,8 @@ import { hasValue } from '@/lib/fill'
 import { isOnScreen, sparklePosition, type Box } from '@/lib/geometry'
 import { extractJobContext, isCoverLetter } from '@/lib/job-context'
 import { explainNoJob, extractJob, jobKey, peekJob, type DetectedJob } from '@/lib/job/detect'
+import { indeedApplicationSessionKey, isIndeedApplicationPage } from '@/lib/job/adapters/indeed'
+import { rememberApplyOfferDismissal, wasApplyOfferDismissed } from '@/lib/apply/session'
 import { DESCRIPTION_SELECTORS } from '@/lib/job/generic'
 import { JOB_DESCRIPTION_CONTENT_SELECTORS } from '@/lib/job/dom'
 import { isLinkedInPostSearchUrl } from '@/lib/leads/linkedin-posts'
@@ -19,6 +21,7 @@ import { Popover, type PopoverTarget } from './Popover'
 import { LeadsCard, pagePosts, usePostSearch } from './LeadsCard'
 import { TailorCard } from './TailorCard'
 import { ApplyCard } from './ApplyCard'
+import { isActiveRun, type AgentRun } from '@/lib/agent/runner'
 import { LogoMark } from '@/components/brand'
 
 const JOB_CHECK_MS = 1500
@@ -26,7 +29,7 @@ const JOB_CHECK_MS = 1500
 const JOB_CHECK_ATTEMPTS = 8
 
 /**
- * The job posting on this page, if any (title and company only, read locally).
+ * The active job or selected Indeed application, if any (title and company only, read locally).
  * Re-checks when the URL or title changes, because job boards are single-page apps.
  */
 function useJobPage(active: boolean, debug = false): { key: string; job: DetectedJob } | null {
@@ -236,17 +239,40 @@ export function App({ host, initialSettings, subscribe }: {
   const jobPage = useJobPage(enabled, settings.detectionDebug)
   const [dismissedJobs, setDismissedJobs] = useState<Set<string>>(new Set())
   const [dismissedApplyJobs, setDismissedApplyJobs] = useState<Set<string>>(new Set())
+  // Apply Agent run continuing in this tab (after a page load, or in the tab the application opened).
+  const [agentRun, setAgentRun] = useState<AgentRun | null>(null)
+  // Popup "Apply with Ansly": open the agent here even where no job posting was detected.
+  const [applyRequested, setApplyRequested] = useState(0)
+  const [applyFormDismissed, setApplyFormDismissed] = useState(false)
   const trackedJobs = useRef(new Set<string>())
   // Per job: open the offer card by itself (first visit, full description on the page) or start as the pill.
   const [autoOpen, setAutoOpen] = useState<Record<string, boolean>>({})
   const postSearch = usePostSearch(enabled)
   const [dismissedSearch, setDismissedSearch] = useState<string | null>(null)
+  const pageUrl = new URL(window.location.href)
+  const indeedApplicationPage = isIndeedApplicationPage(pageUrl)
+  const applySessionKey = jobPage
+    ? indeedApplicationPage
+      ? indeedApplicationSessionKey(pageUrl, jobPage.job)
+      : jobPage.key
+    : null
+  const applyOfferDismissed = Boolean(
+    applySessionKey &&
+    (dismissedApplyJobs.has(applySessionKey) ||
+      (indeedApplicationPage && wasApplyOfferDismissed(applySessionKey))),
+  )
+
+  const dismissApplyOffer = () => {
+    if (!applySessionKey) return
+    setDismissedApplyJobs((current) => new Set(current).add(applySessionKey))
+    if (indeedApplicationPage) rememberApplyOfferDismissal(applySessionKey)
+  }
 
   useEffect(() => {
     if (!jobPage || jobPage.key in autoOpen) return
     const key = jobPage.key
     // Keep only the job key in extension storage; never send job text to the API here.
-    const usable = extractJob(document).ok
+    const usable = !isIndeedApplicationPage(new URL(window.location.href)) && extractJob(document).ok
     void (usable ? send('firstTailorOffer', { key }).then((result) => result.ok && result.data) : Promise.resolve(false)).then(
       (first) => setAutoOpen((m) => ({ ...m, [key]: first })),
       () => setAutoOpen((m) => ({ ...m, [key]: false })),
@@ -283,6 +309,26 @@ export function App({ host, initialSettings, subscribe }: {
 
   const fields = useMemo(() => all.filter((f) => f.eligible), [all])
   const detected = useMemo(() => all.filter((f) => f.kind !== 'ignored'), [all])
+  // An application form on its own page (Greenhouse, Lever, Workday steps...) gets the agent too, job posting or not.
+  const applicationForm = useMemo(() => {
+    if (window.top !== window || detected.length < 3) return false
+    const identity = detected.some((f) => f.profileKey && ['email', 'first_name', 'last_name', 'full_name', 'phone'].includes(f.profileKey))
+    return identity || Boolean(document.querySelector('input[type=file]'))
+  }, [detected])
+  const showApply = window.top === window && Boolean(
+    agentRun ||
+      applyRequested > 0 ||
+      (jobPage && applySessionKey && !applyOfferDismissed) ||
+      (!jobPage && applicationForm && !applyFormDismissed),
+  )
+  const applyJob: DetectedJob = jobPage?.job ?? {
+    title: (document.querySelector('h1')?.textContent ?? document.title).replace(/\s+/g, ' ').trim().slice(0, 200) || 'This application',
+    company: '',
+    location: null,
+    employmentType: null,
+    description: '',
+    source: 'generic',
+  }
   const ignoredCount = all.length - detected.length
   const filledIds = Object.entries(rows).filter(([, r]) => r.snapshot && ['filled', 'failed'].includes(r.status))
 
@@ -342,6 +388,18 @@ export function App({ host, initialSettings, subscribe }: {
     else showToast("Ansly couldn't find the question for this field")
   }, [host, showToast])
 
+  // A run already in progress in this tab continues here (top frame only: it drives the whole page).
+  useEffect(() => {
+    if (window.top !== window) return
+    let live = true
+    void send('agentGetRun', null).then((result) => {
+      if (live && result.ok && isActiveRun(result.data)) setAgentRun(result.data)
+    })
+    return () => {
+      live = false
+    }
+  }, [])
+
   // Keyboard shortcut / context menu (from the background).
   useEffect(() => {
     const listener = (message: unknown) => {
@@ -352,6 +410,11 @@ export function App({ host, initialSettings, subscribe }: {
         }
         pagePosts.scan(document, window.location.href)
         return { ok: true, data: pagePosts.preview() }
+      }
+      if ((message as TabMessage)?.type === 'startApplyAgent') {
+        if (window.top !== window) return
+        setApplyRequested((n) => n + 1)
+        return { ok: true }
       }
       if (!enabled) return
       const type = (message as TabMessage)?.type
@@ -508,21 +571,33 @@ export function App({ host, initialSettings, subscribe }: {
         </div>
       )}
 
-      {jobPage && !dismissedApplyJobs.has(jobPage.key) && (
+      {showApply && (
         <div hidden={panelOpen}>
           <ApplyCard
-            key={`apply-${jobPage.key}`}
-            job={jobPage.job}
-            jobKey={jobPage.key}
+            key={agentRun ? `agent-${agentRun.id}` : `apply-${applySessionKey ?? 'page'}`}
+            job={applyJob}
+            jobKey={applySessionKey ?? `page:${window.location.origin}${window.location.pathname}`}
+            autoOffer={indeedApplicationPage || applyRequested > 0}
             extract={() => extractJob(document)}
             mode={settings.applicationAgentMode}
+            automaticSubmissionEnabled={settings.automaticSubmissionEnabled}
             stacked={detected.length > 0}
-            onDismiss={() => setDismissedApplyJobs((s) => new Set(s).add(jobPage.key))}
+            initialRun={agentRun}
+            onDismiss={() => {
+              if (agentRun) setAgentRun(null)
+              if (applyRequested) setApplyRequested(0)
+              if (jobPage && applySessionKey) dismissApplyOffer()
+              else setApplyFormDismissed(true)
+            }}
           />
         </div>
       )}
 
-      {jobPage && settings.offerTailoring && !dismissedJobs.has(jobPage.key) && jobPage.key in autoOpen && (
+      {jobPage &&
+        !isIndeedApplicationPage(new URL(window.location.href)) &&
+        settings.offerTailoring &&
+        !dismissedJobs.has(jobPage.key) &&
+        jobPage.key in autoOpen && (
         // Hidden (not unmounted) while the fill-all panel is open, so a running tailoring keeps its progress.
         <div hidden={panelOpen}>
           <TailorCard

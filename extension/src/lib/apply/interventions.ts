@@ -1,3 +1,6 @@
+import { isHidden } from '../detection/classify'
+import { allRoots } from '../detection/scan'
+
 export type InterventionKind =
   | 'captcha'
   | 'login'
@@ -12,18 +15,72 @@ export interface Intervention {
   detail: string
 }
 
-const CHALLENGE_TEXT =
-  /\b(captcha|recaptcha|hcaptcha|turnstile|verify (that )?you'?re human|complete the security check|security challenge)\b/i
+const CHALLENGE_PROMPT =
+  /\b(?:i['’]m not a robot|verify (?:that )?you(?:'re| are) human|prove (?:that )?you(?:'re| are) human|complete (?:the )?(?:captcha|security check|challenge)|select all (?:the )?(?:images|squares)|click (?:on )?(?:all )?(?:the )?(?:images|squares)|solve (?:the )?(?:captcha|puzzle)|security challenge required)\b/i
+const CHALLENGE_CONTAINERS =
+  '[role="dialog"], [role="alertdialog"], [class*="captcha" i], [id*="captcha" i], ' +
+  '[class*="challenge" i], [id*="challenge" i], [aria-label*="captcha" i], [aria-label*="challenge" i], label'
+const INTERACTIVE_CHALLENGE_CONTROLS =
+  'button, input[type="checkbox"], [role="button"], [role="checkbox"], canvas, [tabindex]:not([tabindex="-1"])'
+
+function isRendered(element: HTMLElement): boolean {
+  if (isHidden(element)) return false
+  const view = element.ownerDocument.defaultView
+  if (!view) return false
+  for (
+    let node: Element | null = element;
+    node;
+    node = node.parentElement ?? shadowHost(node)
+  ) {
+    const style = view.getComputedStyle(node)
+    const opacity = style.opacity.trim()
+    if (style.display === 'none' || style.visibility === 'hidden' || (opacity && Number(opacity) === 0)) return false
+  }
+  const rect = element.getBoundingClientRect()
+  return rect.width > 0 && rect.height > 0
+}
+
+function shadowHost(element: Element): Element | null {
+  const root = element.getRootNode()
+  return root instanceof ShadowRoot ? root.host : null
+}
+
+function hasVisibleChallengeFrame(doc: Document): boolean {
+  return allRoots(doc).some((root) =>
+    [...root.querySelectorAll<HTMLIFrameElement>('iframe')].some((frame) => {
+      if (!isRendered(frame)) return false
+      const label = `${frame.title} ${frame.getAttribute('aria-label') ?? ''}`.toLowerCase()
+      if (/\b(challenge|checkbox|select images|select squares)\b/.test(label)) return true
+
+      const source = frame.getAttribute('src') ?? ''
+      const rect = frame.getBoundingClientRect()
+      if (/challenges\.cloudflare\.com/i.test(source) && rect.width >= 240 && rect.height >= 80) return true
+      if (!/^recaptcha$/i.test(frame.title.trim()) || !/\/recaptcha\/(?:enterprise\/)?api2\/anchor/i.test(source)) {
+        return false
+      }
+      if (
+        /[?&]size=invisible(?:&|$)/i.test(source) ||
+        frame.closest('.grecaptcha-badge, [class*="grecaptcha-badge" i], [data-size="invisible"]')
+      ) return false
+      return (rect.width >= 280 && rect.height >= 70) || (rect.width >= 160 && rect.height >= 120)
+    }),
+  )
+}
+
+function hasVisibleChallengePrompt(doc: Document): boolean {
+  return allRoots(doc).some((root) =>
+    [...root.querySelectorAll<HTMLElement>(CHALLENGE_CONTAINERS)].some((container) => {
+      if (!isRendered(container)) return false
+      const text = container.innerText ?? container.textContent ?? ''
+      if (!CHALLENGE_PROMPT.test(text)) return false
+      if (container.matches(INTERACTIVE_CHALLENGE_CONTROLS)) return true
+      return [...container.querySelectorAll<HTMLElement>(INTERACTIVE_CHALLENGE_CONTROLS)].some(isRendered)
+    }),
+  )
+}
 
 export function detectCaptcha(doc: Document): Intervention | null {
-  const html = doc.documentElement.innerHTML
-  const visible = doc.body?.innerText ?? ''
-  const provider =
-    doc.querySelector(
-      'iframe[src*="captcha"], iframe[src*="recaptcha"], iframe[src*="hcaptcha"], iframe[src*="turnstile"], ' +
-      '[data-sitekey], [class*="captcha" i], [id*="captcha" i]',
-    )
-  if (provider || CHALLENGE_TEXT.test(visible) || CHALLENGE_TEXT.test(html.slice(0, 100_000))) {
+  if (hasVisibleChallengeFrame(doc) || hasVisibleChallengePrompt(doc)) {
     return {
       kind: 'captcha',
       title: 'Complete CAPTCHA verification',

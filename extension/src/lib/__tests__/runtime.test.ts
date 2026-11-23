@@ -155,6 +155,7 @@ describe('sites', () => {
   it('maps hostnames to registrable domains', () => {
     expect(siteDomain('jobs.lever.co')).toBe('lever.co')
     expect(siteDomain('www.linkedin.com')).toBe('linkedin.com')
+    expect(siteDomain('smartapply.indeed.com')).toBe('indeed.com')
     expect(siteDomain('careers.acme.co.uk')).toBe('acme.co.uk')
     expect(siteDomain('acme.wd5.myworkdayjobs.com')).toBe('myworkdayjobs.com')
     expect(siteDomain('localhost')).toBeNull()

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { indeedApplicationSessionKey } from '../job/adapters/indeed'
 import { explainNoJob, extractJob, jobKey, peekJob } from '../job/detect'
 import {
   BLOG_POST,
@@ -54,6 +55,38 @@ describe('peekJob', () => {
     })
     expect(peekJob(salesNavigator, 'https://www.linkedin.com/sales/lead/ACoAA-example,name,token?msgType=inmail')).toBeNull()
   })
+
+  it('detects the selected job on an Indeed SmartApply page, not on Indeed search results', () => {
+    const fixture = {
+      url: 'https://smartapply.indeed.com/beta/indeedapply/applybyapplyablejobid?indeedApplyableJobId=applyable-123&pingbackUrl=https%3A%2F%2Fgdc.indeed.com%2Fconv%2ForgIndApp%3Fco%3DPK%26jk%3Djob-456',
+      html: `<title>Indeed Apply</title>
+        <h1 data-testid="job-title">Software Engineer</h1>
+        <div data-testid="company-name">Example Co</div>
+        <h2>Select a resume</h2>`,
+    }
+    expect(peekJob(load(fixture), fixture.url)).toMatchObject({
+      title: 'Software Engineer',
+      company: 'Example Co',
+      source: 'indeed',
+    })
+    expect(peekJob(load(fixture), 'https://pk.indeed.com/jobs?q=engineer')).toBeNull()
+    const session = indeedApplicationSessionKey(new URL(fixture.url), { title: 'Software Engineer', company: 'Example Co' })
+    expect(indeedApplicationSessionKey(
+      new URL(`${fixture.url}&step=details`),
+      { title: 'Different loading title', company: '' },
+    )).toBe(session)
+    expect(indeedApplicationSessionKey(
+      new URL('https://smartapply.indeed.com/beta/indeedapply/form/resume-selection-module'),
+      { title: 'Software Engineer', company: 'Example Co' },
+    )).toBe(indeedApplicationSessionKey(
+      new URL('https://smartapply.indeed.com/beta/indeedapply/form/application-questions'),
+      { title: 'Software Engineer', company: 'Example Co' },
+    ))
+    expect(peekJob(load({ html: '<h1>Tell us about yourself</h1><h2>Application questions</h2>' }), fixture.url)).toMatchObject({
+      title: 'Selected Indeed job',
+      company: '',
+    })
+  })
 })
 
 describe('extractJob', () => {
@@ -87,6 +120,27 @@ describe('extractJob', () => {
     expect(linkedin.ok && linkedin.job.url).toBe('https://www.linkedin.com/jobs/view/4012345678/')
     expect(indeed.ok && indeed.job.url).toBe('https://uk.indeed.com/viewjob?jk=abc123def')
     expect(greenhouse.ok && greenhouse.job.url).toBe('https://boards.greenhouse.io/examplecorp/jobs/123')
+  })
+
+  it('allows application-form context without a job description and canonicalizes its selected job URL', () => {
+    const fixture = {
+      url: 'https://smartapply.indeed.com/beta/indeedapply/applybyapplyablejobid?indeedApplyableJobId=applyable-123&pingbackUrl=https%3A%2F%2Fgdc.indeed.com%2Fconv%2ForgIndApp%3Fco%3DPK%26jk%3Djob-456%26trk.origin%3Djobsearch',
+      html: `<title>Indeed Apply</title>
+        <h1 data-testid="job-title">Software Engineer</h1>
+        <div data-testid="company-name">Example Co</div>
+        <h2>Select a resume</h2>`,
+    }
+    const result = extractJob(load(fixture), fixture.url)
+    expect(result).toMatchObject({
+      ok: true,
+      job: {
+        title: 'Software Engineer',
+        company: 'Example Co',
+        description: '',
+        url: 'https://pk.indeed.com/viewjob?jk=job-456',
+        source: 'indeed',
+      },
+    })
   })
 
   it('uses JSON-LD fields and turns its HTML description into lines of text', () => {

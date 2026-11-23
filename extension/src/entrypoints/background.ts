@@ -13,6 +13,7 @@ import {
 import { fetchProfileSummary } from '@/lib/profile-summary'
 import { fetchProfileValues } from '@/lib/profile-values'
 import { getValidSession, isValidSession, sessionItem } from '@/lib/session'
+import { clearRun, getRun, handOffToNewTab, isActiveRun, saveRun } from '@/lib/agent/runs'
 import { firstTailorOffer, getSettings, migrateFromV1, settingsItem, sitesNoticeItem } from '@/lib/settings'
 import {
   enabledSites,
@@ -21,6 +22,7 @@ import {
   reconcileSites,
   registerSite,
   removeSite,
+  siteDomain,
   sitesIn,
   unregisterSite,
 } from '@/lib/sites'
@@ -88,7 +90,16 @@ async function sendToTab(tabId: number, message: TabMessage, frameId?: number): 
   }
 }
 
-type Handlers = { [K in RequestType]: (payload: RequestMap[K]['payload']) => Promise<Result<RequestMap[K]['response']>> }
+/** What a handler knows about who sent the message (the tab, for per-tab Apply Agent runs). */
+interface Sender {
+  tab?: { id?: number }
+}
+
+type Handlers = {
+  [K in RequestType]: (payload: RequestMap[K]['payload'], sender: Sender) => Promise<Result<RequestMap[K]['response']>>
+}
+
+const noTab = { ok: false as const, error: { code: 'bad_request' as const, message: 'The Apply Agent runs in a browser tab.' } }
 
 const handlers: Handlers = {
   getSettings: async () => ok(await getSettings()),
@@ -173,6 +184,27 @@ const handlers: Handlers = {
     apiRequest(deps, 'POST', `/api/v1/applications/${encodeURIComponent(id)}/status`, request),
   completeApplication: ({ id, request }) =>
     apiRequest(deps, 'POST', `/api/v1/applications/${encodeURIComponent(id)}/outcome`, request),
+  agentStep: (payload) => apiRequest(deps, 'POST', '/api/v1/applications/agent/step', payload),
+  async agentGetRun(_payload, sender) {
+    const tabId = sender.tab?.id
+    if (tabId == null) return noTab
+    return ok(await getRun(tabId))
+  },
+  async agentSaveRun(run, sender) {
+    const tabId = sender.tab?.id
+    if (tabId == null) return noTab
+    // Never overwrite a newer state (a stop, or a hand-off to the tab the application opened in).
+    const stored = await getRun(tabId)
+    if (stored && stored.id === run.id && stored.updatedAt > run.updatedAt) return ok(null)
+    await saveRun(tabId, run)
+    return ok(null)
+  },
+  async agentClearRun(_payload, sender) {
+    const tabId = sender.tab?.id
+    if (tabId == null) return noTab
+    await clearRun(tabId)
+    return ok(null)
+  },
   async enableSite({ domain }) {
     if (!(await enabledSites()).includes(domain)) {
       return { ok: false, error: { code: 'bad_request', message: `Ansly doesn't have access to ${domain}.` } }
@@ -203,9 +235,9 @@ export default defineBackground(() => {
     // Only our own extension pages and content scripts can talk to the background.
     if (sender.id !== browser.runtime.id) return undefined
     const { type, payload } = message as Request
-    const handler = handlers[type] as (p: unknown) => Promise<Result<unknown>>
+    const handler = handlers[type] as (p: unknown, sender: Sender) => Promise<Result<unknown>>
     if (!handler) return undefined
-    return handler(payload).catch((e: unknown) => ({
+    return handler(payload, sender as Sender).catch((e: unknown) => ({
       ok: false,
       error: { code: 'server', message: e instanceof Error ? e.message : String(e) },
     }))
@@ -235,6 +267,42 @@ export default defineBackground(() => {
   })
   browser.permissions.onRemoved.addListener(async ({ origins }) => {
     for (const domain of sitesIn(origins)) await unregisterSite(domain)
+  })
+
+  // Apply Agent: a tab opened by the agent's click (Indeed "Apply now", "Apply on company site") continues the run.
+  browser.tabs.onCreated.addListener((tab) => {
+    if (tab.id == null || tab.openerTabId == null) return
+    void handOffToNewTab(tab.openerTabId, tab.id)
+  })
+  browser.tabs.onRemoved.addListener((tabId) => void clearRun(tabId))
+  // The run reached a site Ansly isn't enabled on: say how to continue (enabling it resumes the run there).
+  browser.tabs.onUpdated.addListener(async (tabId, change, tab) => {
+    if (change.status !== 'complete' || !tab.url?.startsWith('https://')) return
+    const run = await getRun(tabId)
+    if (!isActiveRun(run)) return
+    const domain = siteDomain(new URL(tab.url).hostname)
+    if (!domain || (await enabledSites()).includes(domain)) return
+    await saveRun(tabId, {
+      ...run,
+      status: 'paused',
+      phase: 'blocked',
+      activity: `Enable Ansly on ${domain}`,
+      pause: {
+        title: `Enable Ansly on ${domain}`,
+        detail: `The application continues on ${domain}. Open the Ansly popup and enable this site; Ansly then resumes here.`,
+      },
+      updatedAt: Date.now(),
+    })
+    try {
+      await browser.notifications.create(`ansly-agent-${tabId}`, {
+        type: 'basic',
+        iconUrl: browser.runtime.getURL('/icon/128.png'),
+        title: `Enable Ansly on ${domain}`,
+        message: 'The application moved to a new site. Open the Ansly popup and enable it to let Ansly continue.',
+      })
+    } catch {
+      // Notifications blocked: the run waits, paused, for the site to be enabled.
+    }
   })
 
   browser.runtime.onStartup.addListener(() => void reconcileSites())

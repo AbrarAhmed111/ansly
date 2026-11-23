@@ -603,7 +603,7 @@ export function Popover({
             {tooLong && count && freeText && (
               <div className="notice warning limit">
                 {count.over} {count.unit} over the limit.
-                <button className="btn small" disabled={busy !== null} onClick={() => void rewrite('fit')}>
+                <button className="btn small" aria-busy={busy === 'rewrite'} disabled={busy !== null} onClick={() => void rewrite('fit')}>
                   {busy === 'rewrite' ? 'Fitting…' : 'Fit to limit'}
                 </button>
               </div>
@@ -623,7 +623,7 @@ export function Popover({
             {freeText && (
               <div className="rewrite-bar" role="toolbar" aria-label="Rewrite">
                 {QUICK.map((q) => (
-                  <button key={q.action} className="chip-btn" disabled={busy !== null || !state.text.trim()} onClick={() => void rewrite(q.action)}>{q.label}</button>
+                  <button key={q.action} className="chip-btn" aria-busy={busy === 'rewrite'} disabled={busy !== null || !state.text.trim()} onClick={() => void rewrite(q.action)}>{q.label}</button>
                 ))}
                 <div className="menu-wrap">
                   <button className="chip-btn" aria-haspopup="menu" aria-expanded={showMore} disabled={busy !== null} onClick={() => setShowMore((v) => !v)}>More ▾</button>
@@ -650,7 +650,7 @@ export function Popover({
                       void rewrite('custom', custom.trim())
                     }
                   }} />
-                <button className="btn small primary" disabled={!custom.trim() || busy !== null} onClick={() => void rewrite('custom', custom.trim())}>Rewrite</button>
+                <button className="btn small primary" aria-busy={busy === 'rewrite'} disabled={!custom.trim() || busy !== null} onClick={() => void rewrite('custom', custom.trim())}>Rewrite</button>
                 <button className="link" onClick={() => setCustom(null)}>Cancel</button>
               </div>
             )}
@@ -709,6 +709,7 @@ export function Popover({
             <div className="secondary">
               <button
                 className="link"
+                aria-busy={busy === 'save'}
                 disabled={busy !== null || !state.text.trim() || (state.savedId !== null && state.text === state.original)}
                 onClick={() => void save()}
                 title="Offer this answer next time a similar question comes up"
@@ -717,13 +718,14 @@ export function Popover({
               </button>
               <button
                 className="link"
+                aria-busy={busy === 'memory'}
                 disabled={busy !== null || !state.text.trim() || state.memorySavedText === state.text.trim()}
                 onClick={() => void saveToMemory()}
                 title="Save this question and your final answer to Application Memory"
               >
                 {busy === 'memory' ? 'Saving…' : state.memorySavedText === state.text.trim() ? 'Saved to Memory' : 'Save to Memory'}
               </button>
-              <button className="link" disabled={busy !== null} onClick={() => void regenerate()} title="Write a new version from your profile">
+              <button className="link" aria-busy={busy === 'regenerate'} disabled={busy !== null} onClick={() => void regenerate()} title="Write a new version from your profile">
                 {busy === 'regenerate' ? 'Regenerating…' : 'Regenerate'}
               </button>
               <button className="link" aria-expanded={showDetails} onClick={() => setShowDetails((v) => !v)}>Details</button>

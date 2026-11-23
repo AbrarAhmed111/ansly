@@ -4,9 +4,12 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
 
-from src.app.api.deps import get_rest
+from src.app.api.deps import get_gateway, get_rest
+from src.app.applications.agent import load_candidate, plan_step
 from src.app.core.auth import AuthUser, get_current_user
 from src.app.db.rest import SupabaseError, SupabaseRest
+from src.app.gateway import GatewayUnavailableError, LLMGateway
+from src.app.schemas.application_agent import AgentStepRequest, AgentStepResponse
 from src.app.schemas.application import (
     ApplicationCheckpointRequest,
     ApplicationCheckpointResponse,
@@ -35,6 +38,22 @@ async def _get_run(rest: SupabaseRest, run_id: UUID) -> dict:
     if not rows:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Application run not found.")
     return rows[0]
+
+
+@router.post("/agent/step", response_model=AgentStepResponse, response_model_by_alias=True,
+             summary="Decide the Apply Agent's next actions on the current application page")
+async def agent_step(
+    request: AgentStepRequest,
+    user: AuthUser = Depends(get_current_user),
+    rest: SupabaseRest = Depends(get_rest),
+    gateway: LLMGateway = Depends(get_gateway),
+) -> AgentStepResponse:
+    candidate = await load_candidate(rest, user.email)
+    try:
+        return await plan_step(gateway, request, candidate)
+    except GatewayUnavailableError as exc:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE,
+                            "The Apply Agent is unavailable right now. Please try again in a moment.") from exc
 
 
 @router.post("/start", response_model=ApplicationRunResponse, response_model_by_alias=True)

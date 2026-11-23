@@ -135,3 +135,64 @@ export interface ApplicationOutcomeRequest {
   providerMessageId?: string | null
   submissionEvidence?: Record<string, unknown>
 }
+
+// --- Apply Agent reasoning loop (/api/v1/applications/agent/step) -------------------------------
+
+export type AgentActionType =
+  | 'click'
+  | 'fill'
+  | 'select'
+  | 'check'
+  | 'upload_resume'
+  | 'scroll'
+  | 'wait'
+  | 'navigate'
+  | 'submit'
+  | 'ask_user'
+  | 'done'
+
+export type AgentPhase = 'finding_application' | 'filling' | 'reviewing' | 'submitting' | 'complete' | 'blocked'
+export type AgentOutcome = 'submitted' | 'already_applied' | 'cannot_apply'
+
+export interface AgentAction {
+  type: AgentActionType
+  index?: number | null
+  value?: string | null
+  checked?: boolean | null
+  url?: string | null
+  direction?: 'up' | 'down' | null
+  seconds?: number | null
+  question?: string | null
+  outcome?: AgentOutcome | null
+  reason: string
+}
+
+export interface AgentHistoryItem {
+  step: number
+  url: string
+  status: string
+  actions: string[]
+  results: string[]
+}
+
+export interface AgentStepRequest {
+  runId?: string | null
+  step: number
+  job: { title: string; company: string; url: string; description: string }
+  pageUrl: string
+  pageTitle: string
+  snapshot: string
+  elementCount: number
+  history: AgentHistoryItem[]
+  mode: ApplicationAgentMode
+  submitAllowed: boolean
+  resume?: { name: string; fileName: string } | null
+  userNotes: string[]
+}
+
+export interface AgentStepResponse {
+  thought: string
+  status: string
+  phase: AgentPhase
+  actions: AgentAction[]
+}

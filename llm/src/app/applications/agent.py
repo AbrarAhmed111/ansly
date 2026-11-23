@@ -1,0 +1,299 @@
+"""
+Apply Agent: one reasoning step over a live application page.
+
+The extension sends an indexed snapshot of the page's visible interactive
+elements (with the region each sits in: job details, search bar, dialog...),
+the job, and what earlier steps did. The model returns the next few actions on
+those indexes. The extension executes them, takes a fresh snapshot, and asks
+again, until the application is submitted, the user is needed, or the run ends.
+
+Grounding: every answer the agent types comes from the user's profile,
+Application Memory facts, saved answers, or the user's own notes. Anything it
+cannot ground is an `ask_user`, never an invention.
+"""
+
+import asyncio
+from typing import Any, Dict, List, Optional
+
+from src.app.core import token_budget
+from src.app.db.rest import SupabaseError, SupabaseRest
+from src.app.gateway import LLMGateway
+from src.app.resume.llm import call_json
+from src.app.schemas.application_agent import (
+    AgentAction,
+    AgentStepRequest,
+    AgentStepResponse,
+)
+
+STAGE = token_budget.APPLY_AGENT
+MAX_ACTIONS = 12
+# Actions that end a step: the page changes (or the run pauses/ends) after them, so nothing may follow.
+TERMINAL_ACTIONS = {"navigate", "submit", "ask_user", "done"}
+INDEXED_ACTIONS = {"click", "fill", "select", "check", "upload_resume", "submit"}
+
+SYSTEM_PROMPT = """You are Ansly Apply Agent, an expert autonomous browser agent that completes job applications \
+on behalf of the candidate. You see the live page as an indexed list of visible interactive elements and you \
+return the next actions to take. You are precise, fast and careful: a human is watching you work.
+
+# Page snapshot format
+Each element line: [index] <kind> "accessible name" {attributes} @region
+- region tells you where the element sits: job-details (the selected job's detail panel), job-list (search \
+results), search (site search bar / filters), nav, header, footer, dialog (modal on top of the page), form, main.
+- value="..." is the element's current value; checked/selected show state; required marks mandatory fields; \
+invalid="..." is a validation error shown for it; options=[...] lists choices of a select/combobox/radio group.
+- TEXT lines give headings, alerts and visible messages for context.
+- ★ marks a control Ansly verified as the apply button for the selected job.
+
+# How to work
+1. Figure out where you are: a job posting/listing, an application form step, a review page, a confirmation \
+page, a login wall, or something else.
+2. On a job posting or a job board listing (Indeed, LinkedIn, Glassdoor...): find the apply control FOR THE \
+SELECTED JOB and click it: "Apply now", "Easy Apply", "Apply with Indeed", "Apply on company site", "I'm \
+interested", "Apply for this job". Prefer the ★ control and controls @job-details or @dialog. NEVER type into \
+search boxes, location filters or anything @search / @nav / @header, and never click other jobs in @job-list.
+3. On an application form: fill EVERY empty field you can ground, top to bottom, in one step (batch many \
+fill/select/check actions), then click the step's Continue/Next/Review button in the same step. Skip fields \
+that already hold a correct value. For radio buttons/checkboxes use `check` on the option element whose name \
+is the right answer (or `select` with the group's question index if options=[] is listed on it). For a \
+native select or combobox use `select` with the option text exactly as listed.
+4. Resume: if a file input for resume/CV exists and a resume file is available, use `upload_resume` on it \
+(once). If the site offers an already-stored resume (e.g. "Use your Indeed resume"), select it instead of \
+uploading. Never upload a resume into a cover-letter-only input.
+5. Cover letters and open questions: write a concise, specific, truthful answer grounded in the candidate \
+profile and the job (cover letter: 120-220 words, no placeholders like [Company]).
+6. Fix validation errors shown as invalid="..." or in TEXT alerts before trying to continue again.
+7. Final submission: the button that sends the application ("Submit application", "Submit", "Send \
+application", "Apply" on the last review step) must ALWAYS use the `submit` action, never `click`. Before \
+`submit`, make sure every required field is filled and the page is the final review/last step.
+8. When the page shows the application was received ("Application submitted", "Thank you for applying", \
+"Your application has been sent"), return `done` with outcome "submitted". If the job says you already applied, \
+`done` with outcome "already_applied". If the job is closed/expired, `done` with "cannot_apply".
+9. If a login, account creation with a password, email/SMS verification code or CAPTCHA is required, return \
+`ask_user` explaining exactly what the user must do; never invent credentials.
+10. Use `navigate` only to open a URL that appears in the snapshot (an application iframe src or an apply \
+link href), e.g. when the application form is inside a cross-origin iframe.
+11. Learn from history: never repeat an action that already failed or that did not change the page; try a \
+different element or approach. If the same page persists after 2 attempts, `ask_user`.
+12. Multi-step forms: after clicking Continue/Next, stop the step (the page will be re-snapshotted).
+
+# Truthfulness (critical)
+- Only use facts from CANDIDATE PROFILE, APPLICATION MEMORY, SAVED ANSWERS or USER NOTES. Never invent \
+employers, degrees, dates, numbers, licenses, salary figures, or personal data.
+- Yes/no screening questions (authorization, sponsorship, relocation, years of experience with X): answer from \
+the profile; for years of experience with a skill, estimate conservatively from the experience dates and \
+skills listed. If it truly cannot be determined: mode "normal" -> `ask_user`; mode "aggressive" -> choose the \
+most defensible truthful option, or skip it if optional.
+- Voluntary self-identification (gender, race, veteran, disability): pick "Decline to answer"/"Prefer not to \
+say" style options unless the profile states otherwise.
+- Optional fields you cannot ground: leave them empty.
+- Phone numbers: use exactly the profile's value. Name/email/location from the profile.
+
+# Output
+Return ONLY one JSON object, no prose:
+{"thought": "<1-3 sentences: what page this is and your plan>",
+ "status": "<short user-facing progress message, e.g. 'Filling contact details' (max 80 chars)>",
+ "phase": "finding_application|filling|reviewing|submitting|complete|blocked",
+ "actions": [
+   {"type": "click", "index": 12, "reason": "Apply now for the selected job"},
+   {"type": "fill", "index": 4, "value": "Sam Rivera", "reason": "Full name"},
+   {"type": "select", "index": 5, "value": "United States", "reason": "Country"},
+   {"type": "check", "index": 6, "checked": true, "reason": "Authorized to work: Yes"},
+   {"type": "upload_resume", "index": 9, "reason": "Resume file input"},
+   {"type": "scroll", "direction": "down", "reason": "See the rest of the form"},
+   {"type": "wait", "seconds": 2, "reason": "Form is loading"},
+   {"type": "navigate", "url": "https://...", "reason": "Open the embedded application form"},
+   {"type": "submit", "index": 31, "reason": "Final submit"},
+   {"type": "ask_user", "question": "What is your expected salary?", "reason": "Required, not in profile"},
+   {"type": "done", "outcome": "submitted", "reason": "Confirmation shown"}
+ ]}
+At most 12 actions. navigate/submit/ask_user/done must be the last action. Indexes must exist in the snapshot."""
+
+
+def _clip(value: Any, limit: int) -> str:
+    text = " ".join(str(value or "").split())
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+async def _safe_select(rest: SupabaseRest, table: str, params: Dict[str, str]) -> List[Dict[str, Any]]:
+    try:
+        return await rest.select(table, params)
+    except SupabaseError:
+        return []
+
+
+async def load_candidate(rest: SupabaseRest, email: Optional[str] = None) -> str:
+    """The compact candidate context the agent answers from."""
+    profiles, experiences, education, skills, facts, saved = await asyncio.gather(
+        _safe_select(rest, "profiles", {"limit": "1"}),
+        _safe_select(rest, "experiences", {"order": "is_current.desc,start_date.desc.nullslast", "limit": "8"}),
+        _safe_select(rest, "education", {"order": "end_date.desc.nullslast", "limit": "4"}),
+        _safe_select(rest, "skills", {"order": "sort_order.asc,name.asc", "limit": "60"}),
+        _safe_select(rest, "profile_facts", {"order": "updated_at.desc", "limit": "40"}),
+        _safe_select(rest, "saved_answers", {"order": "updated_at.desc", "limit": "15"}),
+    )
+    profile = profiles[0] if profiles else {}
+    lines: List[str] = ["# CANDIDATE PROFILE"]
+    name = (profile.get("full_name") or "").strip()
+    parts = name.split()
+    simple = {
+        "Full name": name,
+        "First name": " ".join(parts[:-1]) if len(parts) > 1 else name,
+        "Last name": parts[-1] if len(parts) > 1 else "",
+        "Email": profile.get("email") or email,
+        "Phone": profile.get("phone"),
+        "Location": profile.get("location"),
+        "Headline": profile.get("headline"),
+        "Work authorization": profile.get("work_authorization"),
+        "Requires visa sponsorship": (None if profile.get("requires_sponsorship") is None
+                                      else ("Yes" if profile.get("requires_sponsorship") else "No")),
+        "Notice period": profile.get("notice_period"),
+        "Salary expectation": profile.get("salary_expectation"),
+        "Willing to relocate": (None if profile.get("willing_to_relocate") is None
+                                else ("Yes" if profile.get("willing_to_relocate") else "No")),
+        "Preferred work mode": profile.get("preferred_work_mode"),
+    }
+    for label, value in simple.items():
+        if value:
+            lines.append(f"- {label}: {_clip(value, 200)}")
+    links = profile.get("links") or {}
+    if isinstance(links, dict):
+        for key, value in links.items():
+            if value:
+                lines.append(f"- {key.capitalize()} URL: {_clip(value, 300)}")
+    if profile.get("summary"):
+        lines.append(f"- Summary: {_clip(profile['summary'], 700)}")
+
+    if experiences:
+        lines.append("\n## Experience")
+        for row in experiences:
+            end = "present" if row.get("is_current") else (row.get("end_date") or "?")
+            tech = ", ".join((row.get("technologies") or [])[:12])
+            lines.append(
+                f"- {row.get('title') or '?'} at {row.get('company') or '?'} ({row.get('start_date') or '?'} to {end})"
+                f"{', ' + row['location'] if row.get('location') else ''}: {_clip(row.get('description'), 300)}"
+                f"{' Tech: ' + tech if tech else ''}"
+            )
+    if education:
+        lines.append("\n## Education")
+        for row in education:
+            lines.append(
+                f"- {row.get('degree') or ''} {row.get('field_of_study') or ''}, {row.get('institution') or '?'}"
+                f" ({row.get('start_date') or '?'} to {row.get('end_date') or '?'})"
+                f"{', grade ' + str(row['grade']) if row.get('grade') else ''}"
+            )
+    if skills:
+        lines.append("\n## Skills")
+        lines.append(", ".join(
+            f"{row.get('name')}{' (' + str(row['years']) + 'y)' if row.get('years') else ''}"
+            for row in skills if row.get("name")
+        ))
+    if facts:
+        lines.append("\n# APPLICATION MEMORY (facts the candidate confirmed)")
+        for row in facts:
+            prompt = row.get("prompt") or row.get("key") or ""
+            lines.append(f"- {_clip(prompt, 160)}: {_clip(row.get('answer') or row.get('value'), 300)}")
+    if saved:
+        lines.append("\n# SAVED ANSWERS (reuse or adapt when the question matches)")
+        for row in saved:
+            lines.append(f"- Q: {_clip(row.get('question'), 160)}\n  A: {_clip(row.get('answer'), 500)}")
+    return "\n".join(lines)
+
+
+def build_user_message(request: AgentStepRequest, candidate: str) -> str:
+    job = request.job
+    parts = [
+        candidate,
+        "\n# TARGET JOB",
+        f"Title: {job.title or 'unknown'}",
+        f"Company: {job.company or 'unknown'}",
+        f"Posting URL: {job.url or 'unknown'}",
+    ]
+    if job.description:
+        parts.append(f"Description (excerpt): {_clip(job.description, 3500)}")
+    parts.append("\n# RUN SETTINGS")
+    parts.append(f"Mode: {request.mode}")
+    parts.append(
+        "Final submission: the user allowed automatic submission." if request.submit_allowed
+        else "Final submission: still use `submit` on the final button; Ansly will ask the user to confirm."
+    )
+    if request.resume:
+        parts.append(f"Resume file available for upload: {request.resume.file_name} ({request.resume.name})")
+    else:
+        parts.append("Resume file available for upload: none (select a resume already stored on the site if offered; "
+                     "otherwise ask_user when a resume is required)")
+    if request.user_notes:
+        parts.append("\n# USER NOTES (answers the user gave during this run; authoritative)")
+        parts.extend(f"- {_clip(note, 600)}" for note in request.user_notes)
+    if request.history:
+        parts.append("\n# HISTORY (most recent last)")
+        for item in request.history[-12:]:
+            actions = "; ".join(_clip(a, 160) for a in item.actions) or "none"
+            results = "; ".join(_clip(r, 160) for r in item.results) or "none"
+            parts.append(f"Step {item.step} @ {_clip(item.url, 160)} | {_clip(item.status, 120)}\n"
+                         f"  actions: {actions}\n  results: {results}")
+    parts.append(f"\n# CURRENT PAGE (step {request.step})")
+    parts.append(f"URL: {request.page_url}")
+    parts.append(f"Title: {request.page_title}")
+    parts.append(request.snapshot)
+    parts.append("\nReturn the JSON object for the next actions.")
+    return "\n".join(parts)
+
+
+def parse_step(data: Dict[str, Any], element_count: int, snapshot: str = "") -> AgentStepResponse:
+    """Validates the model's step. Invalid actions are dropped; nothing follows a terminal action.
+    Raises ValueError when nothing usable is left (the gateway then tries another provider)."""
+    if not isinstance(data, dict):
+        raise ValueError("Agent step must be a JSON object.")
+    raw_actions = data.get("actions")
+    if not isinstance(raw_actions, list):
+        raise ValueError("Agent step has no actions list.")
+    actions: List[AgentAction] = []
+    for raw in raw_actions[: MAX_ACTIONS * 2]:
+        if not isinstance(raw, dict):
+            continue
+        try:
+            action = AgentAction.model_validate({k: v for k, v in raw.items() if v is not None})
+        except Exception:
+            continue
+        if action.type in INDEXED_ACTIONS:
+            if action.index is None or not (0 <= action.index < max(element_count, 1)):
+                continue
+        if action.type in {"fill", "select"} and action.value is None:
+            continue
+        if action.type == "check" and action.checked is None:
+            action.checked = True
+        if action.type == "ask_user" and not (action.question or action.reason):
+            continue
+        if action.type == "navigate":
+            if not action.url or not action.url.startswith(("https://", "http://")):
+                continue
+            # Only URLs the page itself shows: the agent never browses to arbitrary sites.
+            if snapshot and action.url not in snapshot:
+                continue
+        if action.type == "wait":
+            action.seconds = max(0.5, min(float(action.seconds or 1.5), 8.0))
+        actions.append(action)
+        if action.type in TERMINAL_ACTIONS or len(actions) >= MAX_ACTIONS:
+            break
+    if not actions:
+        raise ValueError("Agent step produced no valid actions.")
+    phase = data.get("phase")
+    return AgentStepResponse(
+        thought=_clip(data.get("thought"), 600),
+        status=_clip(data.get("status") or actions[0].reason or "Working on the application", 120),
+        phase=phase if phase in {"finding_application", "filling", "reviewing", "submitting", "complete",
+                                 "blocked"} else "filling",
+        actions=actions,
+    )
+
+
+async def plan_step(gateway: LLMGateway, request: AgentStepRequest, candidate: str) -> AgentStepResponse:
+    return await call_json(
+        gateway,
+        SYSTEM_PROMPT,
+        build_user_message(request, candidate),
+        lambda data: parse_step(data, request.element_count, request.snapshot),
+        stage=STAGE,
+        max_tokens=4096,
+        temperature=0.1,
+    )

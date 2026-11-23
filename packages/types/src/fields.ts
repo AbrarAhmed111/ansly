@@ -35,6 +35,12 @@ export type ProfileKey =
   | 'portfolio'
   | 'current_company'
   | 'current_title'
+  | 'work_authorization'
+  | 'requires_sponsorship'
+  | 'notice_period'
+  | 'salary_expectation'
+  | 'willing_to_relocate'
+  | 'preferred_work_mode'
 
 export type SkipReason =
   | 'hidden'

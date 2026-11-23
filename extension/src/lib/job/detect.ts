@@ -12,7 +12,14 @@
  */
 
 import type { JobPosting } from '@ansly/types'
-import { indeedJobUrl, fromIndeed, isIndeedJob } from './adapters/indeed'
+import {
+  indeedApplicationJobUrl,
+  indeedJobUrl,
+  fromIndeed,
+  fromIndeedApplication,
+  isIndeedApplicationPage,
+  isIndeedJob,
+} from './adapters/indeed'
 import { fromLinkedIn, isLinkedInJob, linkedInJobUrl } from './adapters/linkedin'
 import { fromWorkAtAStartup, isWorkAtAStartupJob } from './adapters/work-at-a-startup'
 import { DESCRIPTION_SELECTORS, MIN_DESCRIPTION_CHARS, fromGeneric, jobSignals, pageJobTitle } from './generic'
@@ -32,9 +39,10 @@ const BOARD_DESCRIPTIONS =
 function detect(doc: Document, url: URL, withDescription: boolean): DetectedJob | null {
   const siteJob =
     fromLinkedIn(doc, url, withDescription) ??
+    fromIndeedApplication(doc, url) ??
     fromIndeed(doc, url, withDescription) ??
     (isWorkAtAStartupJob(url) ? fromWorkAtAStartup(doc, withDescription) : null)
-  if (ADAPTER_SITES.test(url.hostname) && !isLinkedInJob(url) && !isIndeedJob(url)) return null
+  if (ADAPTER_SITES.test(url.hostname) && !isLinkedInJob(url) && !isIndeedJob(url) && !isIndeedApplicationPage(url)) return null
   // Indeed and LinkedIn split-view pages can retain stale JSON-LD in the document.
   // A live platform adapter is more authoritative than cached structured data.
   if (siteJob && (siteJob.source === 'indeed' || siteJob.source === 'linkedin')) return siteJob
@@ -71,6 +79,7 @@ function detect(doc: Document, url: URL, withDescription: boolean): DetectedJob 
 
 function jobUrl(url: URL): string {
   if (isLinkedInJob(url)) return linkedInJobUrl(url)
+  if (isIndeedApplicationPage(url)) return indeedApplicationJobUrl(url)
   if (isIndeedJob(url)) return indeedJobUrl(url)
   return `${url.origin}${url.pathname}`
 }
@@ -86,7 +95,7 @@ export function peekJob(doc: Document, href = doc.defaultView?.location.href ?? 
 
 export type ExtractResult = { ok: true; job: JobPosting } | { ok: false; reason: 'no_job' | 'too_short'; partial: DetectedJob | null }
 
-/** The full JobPosting, read only when the user asks to tailor. */
+/** The full JobPosting, or visible form context on a selected Indeed application page. */
 export function extractJob(doc: Document, href = doc.defaultView?.location.href ?? ''): ExtractResult {
   let url: URL
   try {
@@ -97,7 +106,9 @@ export function extractJob(doc: Document, href = doc.defaultView?.location.href 
   const found = detect(doc, url, true)
   if (!found) return { ok: false, reason: 'no_job', partial: null }
   const description = found.description.trim().slice(0, DESCRIPTION_MAX)
-  if (description.length < MIN_DESCRIPTION_CHARS) return { ok: false, reason: 'too_short', partial: found }
+  if (description.length < MIN_DESCRIPTION_CHARS && !isIndeedApplicationPage(url)) {
+    return { ok: false, reason: 'too_short', partial: found }
+  }
   return {
     ok: true,
     job: {

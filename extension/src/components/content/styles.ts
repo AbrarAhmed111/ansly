@@ -100,6 +100,11 @@ textarea.answer:focus { outline: none; border-color: rgb(var(--a-accent)); box-s
 }
 .chip-btn:hover:not(:disabled) { border-color: rgb(var(--a-accent)); background: rgb(var(--a-accent) / .06); }
 .chip-btn:disabled { opacity: .5; cursor: not-allowed; }
+.chip-btn[aria-busy="true"]::before, .link[aria-busy="true"]::before {
+  content: ''; display: inline-block; width: 10px; height: 10px; margin-right: 6px; vertical-align: -1px;
+  border-radius: 999px; border: 2px solid currentColor; border-right-color: transparent;
+  animation: spin .8s linear infinite;
+}
 .chip-btn:focus-visible, .link:focus-visible, .row-q:focus-visible { outline: 2px solid rgb(var(--a-accent)); outline-offset: 2px; }
 .menu-wrap { position: relative; }
 .menu {
@@ -243,6 +248,23 @@ label.inline { display: inline-flex; align-items: center; gap: 6px; font-size: 1
 .apply-pill-wrap .pill { position: static; }
 .apply-pill { height: 38px; }
 .apply-card { bottom: 16px; }
+.apply-card .body { gap: 10px; }
+.agent-phases { display: flex; gap: 4px; margin: 2px 0 0; padding: 0; list-style: none; }
+.agent-phases li { flex: 1; padding-top: 6px; border-top: 3px solid rgb(var(--a-border)); font-size: 11px; color: rgb(var(--a-muted)); transition: border-color .3s, color .3s; }
+.agent-phases li.done { border-top-color: rgb(var(--a-success)); color: rgb(var(--a-fg)); }
+.agent-phases li.current { border-top-color: rgb(var(--a-accent)); color: rgb(var(--a-fg)); font-weight: 600; }
+.agent-activity { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 500; color: rgb(var(--a-fg)); }
+.agent-log { margin: 0; padding: 0; list-style: none; display: grid; gap: 3px; max-height: 120px; overflow: auto; }
+.agent-log li { position: relative; padding-left: 16px; font-size: 12px; line-height: 1.35; color: rgb(var(--a-muted)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-log li::before { content: '•'; position: absolute; left: 3px; color: rgb(var(--a-subtle)); }
+.agent-log li.ok::before { content: '✓'; left: 1px; color: rgb(var(--a-success)); }
+.agent-log li.failed::before { content: '!'; left: 4px; font-weight: 700; color: rgb(var(--a-warning)); }
+.agent-callout { display: grid; gap: 3px; padding: 10px 12px; border-radius: 10px; font-size: 12.5px; line-height: 1.45; background: rgb(var(--a-surface-muted)); border: 1px solid rgb(var(--a-border)); color: rgb(var(--a-muted)); }
+.agent-callout strong { color: rgb(var(--a-fg)); font-size: 13px; }
+.agent-callout.ready { border-color: rgb(var(--a-success) / .35); background: rgb(var(--a-success) / .08); }
+.agent-answer { width: 100%; box-sizing: border-box; resize: vertical; min-height: 64px; padding: 8px 10px; border-radius: 8px; border: 1px solid rgb(var(--a-border)); background: rgb(var(--a-surface)); color: rgb(var(--a-fg)); font: inherit; font-size: 13px; }
+.agent-answer:focus { outline: 2px solid rgb(var(--a-accent) / .5); outline-offset: 1px; }
+.apply-pill .live-dot { margin-left: 6px; }
 .pill-dismiss {
   display: inline-grid; place-items: center; width: 22px; height: 22px; padding: 0; border-radius: 999px; border: 1px solid rgb(var(--a-border)); cursor: pointer;
   background: rgb(var(--a-surface)); color: rgb(var(--a-muted)); font-size: 10px; line-height: 1; box-shadow: var(--a-shadow);
@@ -335,6 +357,10 @@ label.inline { display: inline-flex; align-items: center; gap: 6px; font-size: 1
 .btn.primary { background: rgb(var(--a-accent)); background-image: linear-gradient(to bottom, rgba(255,255,255,.12), transparent); border-color: transparent; color: rgb(var(--a-accent-fg)); }
 .btn.primary:hover:not(:disabled) { background-color: rgb(var(--a-accent)); filter: brightness(1.08); }
 .btn:focus-visible { outline: 2px solid rgb(var(--a-accent)); outline-offset: 2px; }
+.btn[aria-busy="true"]::before {
+  content: ''; width: 12px; height: 12px; flex-shrink: 0; border-radius: 999px;
+  border: 2px solid currentColor; border-right-color: transparent; animation: spin .8s linear infinite; opacity: .75;
+}
 .link { background: none; border: 0; padding: 0; color: rgb(var(--a-accent)); font: inherit; font-weight: 500; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
 .toast {
   position: fixed; z-index: 2147483647; bottom: 20px; right: 20px; display: flex; align-items: center; gap: 10px;

@@ -85,17 +85,39 @@ reviewing the preview. To test a conversational prompt, enable job descriptions
 if you want role details included, open an application with a “Start a
 conversation” field, generate a draft, and review/edit it before filling.
 
-The Apply Agent may choose a verified employer-email route instead of the
-website route. On the Indeed website route, it can advance application steps when it finds one
-unambiguous, enabled **Apply**, **Continue**, **Next**, or **Save & Continue**
-control. It fills detected fields and writes a grounded answer into an explicit
-cover-letter text field; it does not create a cover-letter file. A matched
-resume is uploaded when a supported file input appears. Ambiguous controls,
-unsupported upload steps, CAPTCHA, login challenges, and missing required facts
-pause for you. The Agent never clicks a final submit control automatically:
-review the page, then click **Submit application** in the Ansly card to submit.
-The separate **Fill all** action remains limited to filling the current page
-and never navigates or submits.
+### Ansly Agent (Apply with Ansly)
+
+The Apply Agent is an LLM-driven browser agent. Each step it takes a compact,
+indexed snapshot of the page's visible interactive elements (`lib/agent/snapshot.ts`):
+accessible names, values, options, validation errors, and the region each element
+sits in (`@job-details`, `@search`, `@dialog`, `@form`...). The API
+(`POST /api/v1/applications/agent/step`) grounds the model in your profile,
+Application Memory and saved answers, and returns the next actions on those
+indexes: click, fill, select, check, upload_resume, scroll, wait, navigate,
+submit, ask_user, done. The extension executes them through the page's own event
+handlers (`lib/agent/execute.ts`), waits for the page to settle, and repeats
+(`lib/agent/runner.ts`) until the application is confirmed.
+
+- **Where it appears:** a detected job posting, any page with an application
+  form (name/email fields or a resume upload), or anywhere via the popup's
+  **Apply with Ansly** button.
+- **Multi-page flows:** the run is saved per tab in the background before every
+  action batch (`lib/agent/runs.ts`), so it continues after a page load and moves
+  to a tab the application opens (Indeed **Apply now**, **Apply on company site**).
+  If the flow reaches a site Ansly isn't enabled on, the run pauses and asks you
+  to enable the site; it resumes there once enabled.
+- **Job boards:** on Indeed, the selected job's verified apply control is marked
+  ★ for the agent, and the agent is told never to type into search or filter
+  fields.
+- **Human in the loop:** CAPTCHA, logins, passwords, verification codes and
+  facts missing from your profile pause the run; answer in the card (your answer
+  becomes a note for the rest of the run) or fix the page, then **Resume**. The
+  final submit always needs your approval in the card unless **Allow automatic
+  final submission** is on in the popup. Pause/Stop are always available.
+
+The Apply Agent may still choose a verified employer-email route first when the
+posting contains an email address. The separate **Fill all** action remains
+limited to filling the current page and never navigates or submits.
 
 ## Privacy
 
