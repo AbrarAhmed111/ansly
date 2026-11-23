@@ -476,3 +476,67 @@ async def test_unknown_send_outcome_is_not_retried_and_preserves_the_draft(monke
     assert stored["body"] == composed["body"]
     assert repeated.status_code == 409
     assert send.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_compose_passes_the_ads_application_instructions_to_the_writer(monkeypatch):
+    resume = _resume()
+    rest = _rest([resume])
+    _use(rest)
+    _mock_analysis(monkeypatch, MatchResult(resume["id"], "high", "Strong match."))
+    async with await _client() as client:
+        await _analyze_and_compose(client, "analyze")
+    assert routes._compose.await_args.kwargs["instructions"] == "Send your resume with the requested subject."
+
+
+@pytest.mark.asyncio
+async def test_regenerate_rewrites_with_notes_and_another_resume(monkeypatch):
+    first, second = _resume(), {**_resume(), "role_label": "Platform Engineer", "name": "Platform.pdf"}
+    rest = _rest([first, second])
+    _use(rest)
+    _mock_analysis(monkeypatch, MatchResult(first["id"], "high", "Strong match."))
+    async with await _client() as client:
+        outreach_id, composed = await _analyze_and_compose(client, "analyze")
+        routes._compose.return_value = EmailDraft(subject="Ignored", body="Shorter rewritten body. " * 5)
+        response = await client.post(
+            f"/api/v1/job-outreach/{outreach_id}/regenerate",
+            json={"notes": "Keep it short and mention I can start immediately.", "resume_id": second["id"]},
+        )
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["body"].startswith("Shorter rewritten body.")
+    # The advertisement asked for this subject, so a rewrite keeps it.
+    assert data["subject"] == composed["subject"] == "Backend Engineer application."
+    assert data["resume_id"] == second["id"]
+    assert data["resume_selection"] == "user"
+    assert data["status"] == "draft"
+    kwargs = routes._compose.await_args.kwargs
+    assert kwargs["notes"] == "Keep it short and mention I can start immediately."
+    assert routes._compose.await_args.args[4]["id"] == second["id"]
+
+
+@pytest.mark.asyncio
+async def test_regenerate_recovers_a_failed_email_and_refuses_sent_ones(monkeypatch):
+    resume = _resume()
+    rest = _rest([resume])
+    _use(rest)
+    _mock_analysis(monkeypatch, MatchResult(resume["id"], "high", "Strong match."))
+    routes._compose.side_effect = routes.GatewayUnavailableError("down")
+    async with await _client() as client:
+        outreach_id, composed = await _analyze_and_compose(client, "analyze")
+        assert composed["error_code"] == "email_generation_failed"
+
+        unavailable = await client.post(f"/api/v1/job-outreach/{outreach_id}/regenerate", json={})
+        assert unavailable.status_code == 503
+
+        routes._compose.side_effect = None
+        routes._compose.return_value = EmailDraft(subject="S", body="A complete application email body. " * 4)
+        recovered = await client.post(f"/api/v1/job-outreach/{outreach_id}/regenerate", json={})
+        assert recovered.status_code == 200, recovered.text
+        assert recovered.json()["error_code"] is None
+        assert recovered.json()["status"] == "draft"
+        assert recovered.json()["body"].startswith("A complete application email body.")
+
+        rest.tables["job_outreach_drafts"][0]["status"] = "sent"
+        refused = await client.post(f"/api/v1/job-outreach/{outreach_id}/regenerate", json={})
+        assert refused.status_code == 409
