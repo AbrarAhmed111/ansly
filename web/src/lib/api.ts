@@ -2,6 +2,7 @@ import type {
   AnalyzeJobRequest,
   AnalyzeJobResponse,
   JobOutreachResponse,
+  RegenerateJobOutreachRequest,
   SendJobOutreachRequest,
   AnswerResponse,
   CleanupResponse,
@@ -267,6 +268,9 @@ export const composeJobOutreach = (id: string, mode: 'analyze' | 'analyze_and_se
 
 export const sendJobOutreach = (id: string, req: SendJobOutreachRequest) =>
   call<JobOutreachResponse>(`/api/v1/job-outreach/${encodeURIComponent(id)}/send`, req)
+
+export const regenerateJobOutreach = (id: string, req: RegenerateJobOutreachRequest) =>
+  call<JobOutreachResponse>(`/api/v1/job-outreach/${encodeURIComponent(id)}/regenerate`, req)
 
 export const deleteJobOutreach = (id: string) =>
   request<void>('DELETE', `/api/v1/job-outreach/${encodeURIComponent(id)}`)
