@@ -77,6 +77,12 @@ export interface SendJobOutreachRequest {
   resume_id?: string
 }
 
+export interface RegenerateJobOutreachRequest {
+  /** The candidate's own requests for the rewrite (tone, length, emphasis, extra facts). */
+  notes?: string
+  resume_id?: string
+}
+
 export interface AnalyzeJobOutreachRequest {
   id: string
   job_text: string
