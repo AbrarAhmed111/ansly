@@ -218,8 +218,15 @@ Role guidance (pick the closest; the role family is given):
 - any other role: emphasize the profile evidence closest to the post's requirements.
 
 Rules:
-- Use only facts from <facts>, <profile> and <resume>. Never invent experience, employers, numbers, products,
-  links or skills. If the profile doesn't support this role at all, return insufficient_evidence: true.
+- Use only facts from <facts>, <profile>, <resume> and <candidate_notes>. Never invent experience, employers,
+  numbers, products, links or skills. If the profile doesn't support this role at all, return
+  insufficient_evidence: true.
+- <application_instructions>, when given, are what the post asks applicants to include. Follow the parts an email
+  body can satisfy (a reference code, a question to answer, availability, a detail to mention) using only facts you
+  have; leave out anything you don't have rather than inventing it. Ansly handles subject and attachment
+  instructions: ignore those.
+- <candidate_notes>, when given, are the candidate's own requests for this email (tone, length, emphasis, extra
+  facts). Follow them while keeping every other rule.
 - 150–230 words for the body. Plain text, no markdown, no bullet points, no emoji.
 - No placeholders of any kind ([Company Name], <role>, {name}): write around anything unknown.
 - Never mention a resume or attachment.
@@ -276,6 +283,8 @@ async def write_email(
     candidate: Candidate,
     resume: Optional[Dict[str, Any]],
     post_char_limit: int = 4000,
+    instructions: Optional[str] = None,
+    notes: Optional[str] = None,
 ) -> EmailDraft:
     company = company_name(role, post_text)
     resume_block = ""
@@ -292,6 +301,10 @@ async def write_email(
             f"Seniority: {role.get('seniority') or '-'}\n"
             f"Technologies in the post: {', '.join(role.get('technologies') or []) or '-'}\n\n"
             f"<post>\n{post_text[:post_char_limit]}\n</post>\n\n{facts}<profile>\n{profile_text}\n</profile>\n{resume_block}")
+    if instructions and instructions.strip():
+        user += f"<application_instructions>\n{instructions.strip()[:2000]}\n</application_instructions>\n"
+    if notes and notes.strip():
+        user += f"<candidate_notes>\n{notes.strip()[:2000]}\n</candidate_notes>\n"
 
     def parse(data: Dict[str, Any]) -> EmailDraft | InsufficientEvidenceError:
         try:
