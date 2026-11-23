@@ -38,6 +38,7 @@ from src.app.schemas.job_outreach import (
     ComposeJobOutreachRequest,
     JobOutreachResponse,
     JobOutreachResume,
+    RegenerateJobOutreachRequest,
     SendJobOutreachRequest,
 )
 from src.app.schemas.outreach_history import PreviousContact
@@ -337,7 +338,8 @@ def _review_reasons(row: Dict[str, Any]) -> List[str]:
         reasons.append("The requested email subject could not be confidently interpreted.")
     if not info.get("instructions_confident"):
         reasons.append("The application instructions need your review.")
-    if row.get("resume_selection") != "auto" or row.get("match_confidence") != "high":
+    chosen_by_user = row.get("resume_selection") == "user" and row.get("resume_id")
+    if not chosen_by_user and (row.get("resume_selection") != "auto" or row.get("match_confidence") != "high"):
         reasons.append(row.get("match_reason") or "No suitable resume was selected with high confidence.")
     if row.get("error_message"):
         reasons.append(str(row["error_message"]))
@@ -638,6 +640,7 @@ async def compose_job_outreach(
             profile_data,
             resume,
             post_char_limit=MAX_JOB_TEXT_CHARS,
+            instructions=_instructions_for_email(row["job_info"]),
         )
         info = dict(row["job_info"])
         previous_by_email = await find_previous_contacts(
@@ -746,6 +749,107 @@ async def compose_job_outreach(
     except SupabaseError as e:
         logger.error(f"Could not compose Job Outreach for user {user.id}: {e}")
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, "Could not prepare your application email.") from e
+
+
+def _instructions_for_email(info: Dict[str, Any]) -> Optional[str]:
+    """Application instructions the email body should honour (only ones the analysis is confident about)."""
+    if not info.get("instructions_confident"):
+        return None
+    return info.get("application_instructions") or None
+
+
+def _previous(info: Dict[str, Any]) -> List[PreviousContact]:
+    return [PreviousContact.model_validate(item) for item in info.get("previous_contacts", [])]
+
+
+EDITABLE = ("draft", "needs_review", "failed")
+GENERATION_ERRORS = ("email_generation_failed", "insufficient_profile_evidence", "missing_profile_name")
+
+
+@router.post("/{outreach_id}/regenerate", response_model=JobOutreachResponse,
+             summary="Rewrite the application email, optionally with the candidate's notes or another resume")
+async def regenerate_job_outreach(
+    outreach_id: UUID,
+    request: RegenerateJobOutreachRequest,
+    user: AuthUser = Depends(get_current_user),
+    rest: SupabaseRest = Depends(get_rest),
+    gateway: LLMGateway = Depends(get_gateway),
+) -> JobOutreachResponse:
+    row = await _get_row(rest, outreach_id)
+    if row["status"] not in EDITABLE or row.get("error_code") == "outcome_unknown":
+        raise HTTPException(status.HTTP_409_CONFLICT, "This application email can no longer be rewritten.")
+    info = dict(row.get("job_info") or {})
+    if not info.get("title") and not info.get("requirements") and not info.get("technologies"):
+        raise HTTPException(status.HTTP_409_CONFLICT, "Analyze the advertisement again before rewriting the email.")
+    try:
+        await check_rate_limit(rest, get_settings().RATE_LIMIT_PER_MINUTE)
+        library, profile_data = await asyncio.gather(_library(rest), fetch_profile_rows(rest))
+    except SupabaseError as e:
+        logger.error(f"Could not load Job Outreach data for user {user.id}: {e}")
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, "Could not load your profile and resumes.") from e
+
+    resume_id = str(request.resume_id) if request.resume_id else (str(row["resume_id"]) if row.get("resume_id") else None)
+    resume = next((item for item in library if str(item["id"]) == resume_id), None)
+    if request.resume_id and resume is None:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Choose an available resume from your library.")
+    try:
+        email = await _compose(
+            gateway,
+            {"description": row["job_text"], "author_name": None},
+            info,
+            profile_data,
+            resume,
+            post_char_limit=MAX_JOB_TEXT_CHARS,
+            instructions=_instructions_for_email(info),
+            notes=request.notes,
+        )
+    except InsufficientEvidenceError as e:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(e)) from e
+    except GatewayUnavailableError as e:
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE, "Email writing is unavailable right now. Try again in a moment.",
+        ) from e
+
+    subject = email.subject
+    if info.get("requested_subject"):
+        subject = _personalize_subject(info["requested_subject"], profile_data)
+    if not subject or NAME_PLACEHOLDERS.search(subject):
+        subject = row.get("subject") or ""
+
+    values: Dict[str, Any] = {"subject": subject, "body": email.body, "auto_send_authorized": False}
+    if request.resume_id and str(request.resume_id) != str(row.get("resume_id")):
+        values["resume_id"] = str(request.resume_id)
+        values["resume_selection"] = "user"
+    if row.get("error_code") in GENERATION_ERRORS:
+        values["error_code"] = None
+        values["error_message"] = None
+        if row["status"] == "needs_review":
+            values["status"] = "draft"
+    merged = {**row, **values}
+    info["review_reasons"] = _review_reasons({**merged, "job_info": info})
+    if info.get("previous_contacts"):
+        info["review_reasons"].append(
+            "This recipient was previously contacted for an equivalent role. Review before sending again."
+        )
+    values["job_info"] = info
+    try:
+        updated = await rest.update(
+            "job_outreach_drafts", {"id": f"eq.{outreach_id}", "status": f"in.({','.join(EDITABLE)})"}, values,
+        )
+    except SupabaseError as e:
+        logger.error(f"Could not save rewritten Job Outreach email {outreach_id}: {e}")
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, "Could not save the rewritten email.") from e
+    if not updated:
+        raise HTTPException(status.HTTP_409_CONFLICT, "This application email was sent or is being sent.")
+    latest = updated[0]
+    return _response(
+        latest,
+        library,
+        _duplicate_token(
+            str(user.id), str(outreach_id), latest.get("recipient_email"), latest.get("cc_email"),
+            info, _previous(info),
+        ),
+    )
 
 
 def _address_tokens(value: Any) -> List[str]:
