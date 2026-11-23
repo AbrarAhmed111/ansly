@@ -306,7 +306,8 @@ def _selection(match: MatchResult) -> Dict[str, Any]:
 
 
 async def _compose(gateway: LLMGateway, lead: Dict[str, Any], role: Dict[str, Any], profile_data: Dict[str, Any],
-                   resume_row: Optional[Dict[str, Any]], post_char_limit: int = 4000):
+                   resume_row: Optional[Dict[str, Any]], post_char_limit: int = 4000,
+                   instructions: Optional[str] = None, notes: Optional[str] = None):
     role_text = " ".join([role.get("title", ""), *role.get("technologies", []), lead.get("description") or ""])
     return await write_email(
         gateway, post_text=lead.get("description") or "", role=role, author_name=lead.get("author_name"),
@@ -314,6 +315,8 @@ async def _compose(gateway: LLMGateway, lead: Dict[str, Any], role: Dict[str, An
         candidate=candidate_facts(profile_data),
         resume=resume_summary(resume_row) if resume_row else None,
         post_char_limit=post_char_limit,
+        instructions=instructions,
+        notes=notes,
     )
 
 
