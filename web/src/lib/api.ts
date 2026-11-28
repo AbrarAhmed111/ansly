@@ -337,6 +337,7 @@ const discoveryQuery = (filters: DiscoveryFilters): string => {
   if (filters.min_score) params.set('min_score', String(filters.min_score))
   if (filters.company) params.set('company', filters.company)
   if (filters.sort) params.set('sort', filters.sort)
+  if (filters.has_email) params.set('has_email', 'true')
   params.set('limit', String(filters.limit ?? 50))
   params.set('offset', String(filters.offset ?? 0))
   return params.toString()

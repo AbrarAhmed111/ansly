@@ -1,7 +1,7 @@
 'use client'
 
 import type { DiscoveryRegion, DiscoveryWorkMode } from '@ansly/types'
-import { Ban, RotateCcw, Save } from 'lucide-react'
+import { RotateCcw, Save } from 'lucide-react'
 import { Button, Card, Checkbox, Chip, Field, Input, Select } from '@/components/ui'
 import { TagInput } from '@/components/tag-input'
 import {
@@ -55,8 +55,6 @@ export function DiscoveryFilters({
   onChange,
   roles,
   onRolesChange,
-  autoOutreach,
-  onAutoOutreachChange,
   onSaveDefaults,
   saving,
 }: {
@@ -64,8 +62,6 @@ export function DiscoveryFilters({
   onChange: (next: JobSearchState) => void
   roles: string[]
   onRolesChange: (roles: string[]) => void
-  autoOutreach: boolean
-  onAutoOutreachChange: (value: boolean) => void
   onSaveDefaults: () => void
   saving: boolean
 }) {
@@ -107,6 +103,9 @@ export function DiscoveryFilters({
           ))}
         </Select>
       </Field>
+
+      <Checkbox id="discovery-has-email" label="Only jobs that list an email address"
+        checked={state.hasEmail} onChange={(value) => set('hasEmail', value)} />
 
       <Field label="Include keywords" htmlFor="discovery-include" help="Keep jobs that mention these words.">
         <TagInput id="discovery-include" value={state.include} onChange={(next) => set('include', next)} placeholder="python, fintech…" />
@@ -156,14 +155,7 @@ export function DiscoveryFilters({
         </Select>
       </Field>
 
-      <div className="space-y-3 border-t border-border pt-4">
-        <Checkbox id="discovery-auto-outreach" label="Email recruiters automatically when a listing publishes a recruitment address"
-          checked={autoOutreach} onChange={onAutoOutreachChange} />
-        <p className="flex items-start gap-2 text-caption text-muted">
-          <Ban className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-          Emails use Job Outreach. Each one is sent only when its recipient, instructions and resume checks are confident,
-          and every send appears in Job Outreach history.
-        </p>
+      <div className="border-t border-border pt-4">
         <Button variant="secondary" className="w-full" icon={Save} loading={saving} onClick={onSaveDefaults}>
           Save as my defaults
         </Button>

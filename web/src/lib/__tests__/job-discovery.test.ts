@@ -2,6 +2,7 @@ import type { DiscoveryPosting, DiscoveryPostingDetail, DiscoveryProfile, Discov
 import {
   DEFAULT_SEARCH,
   activeFilterCount,
+  canBulkEmail,
   emailRoute,
   needsRefresh,
   outreachJobText,
@@ -70,9 +71,9 @@ describe('profile round trip', () => {
       include: ['python'],
       exclude: ['php'],
     }
-    const profile = profileFromSearch(state, { name: 'Remote Asia', target_roles: ['Backend Engineer'], auto_outreach: true })
+    const profile = profileFromSearch(state, { name: 'Remote Asia', target_roles: ['Backend Engineer'] })
     expect(profile.regions).toEqual(['asia', 'pakistan'])
-    expect(profile.auto_outreach).toBe(true)
+    expect(profile.auto_outreach).toBe(false)
     const back = searchFromProfile(profile as DiscoveryProfile)
     expect(back.workModes).toEqual(['remote'])
     expect(back.excludeRegions).toEqual(['europe'])
@@ -100,8 +101,19 @@ describe('needsRefresh', () => {
     expect(needsRefresh(run({ completed_at: '2026-11-29T10:00:00Z' }), NOW)).toBe(false)
   })
 
-  it('does not start a second refresh while one is running', () => {
-    expect(needsRefresh(run({ status: 'running', completed_at: null, started_at: '2026-01-01T00:00:00Z' }), NOW)).toBe(false)
+  it('leaves a live refresh alone but retries one with a stale heartbeat', () => {
+    expect(
+      needsRefresh(
+        run({ status: 'running', completed_at: null, summary: { heartbeat_at: '2026-11-29T11:59:00Z' } }),
+        NOW,
+      ),
+    ).toBe(false)
+    expect(
+      needsRefresh(
+        run({ status: 'running', completed_at: null, started_at: '2026-11-29T11:55:00Z' }),
+        NOW,
+      ),
+    ).toBe(true)
   })
 })
 
@@ -128,5 +140,19 @@ describe('outreachJobText', () => {
       description: 'Send your CV to jobs@acme.io',
     } as DiscoveryPostingDetail
     expect(outreachJobText(detail)).toBe('Backend Engineer\nAcme\nRemote - Asia\n\nSend your CV to jobs@acme.io')
+  })
+})
+
+describe('canBulkEmail', () => {
+  const state = { statuses: [], saved: false, hidden: false, clicked_at: null, applied_at: null, outreach_id: null,
+    outreach_status: null, outreach_sent_at: null, notes: null } as DiscoveryPosting['state']
+
+  it('allows only listed addresses that were not emailed or hidden', () => {
+    const contacts = [CONTACT('jobs@acme.io', 'recruitment')]
+    expect(canBulkEmail({ contacts, state })).toBe(true)
+    expect(canBulkEmail({ contacts: [], state })).toBe(false)
+    expect(canBulkEmail({ contacts, state: { ...state, outreach_status: 'sent' } })).toBe(false)
+    expect(canBulkEmail({ contacts, state: { ...state, hidden: true } })).toBe(false)
+    expect(canBulkEmail({ contacts, state: { ...state, outreach_status: 'needs_review' } })).toBe(true)
   })
 })

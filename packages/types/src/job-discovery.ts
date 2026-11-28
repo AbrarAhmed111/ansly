@@ -18,9 +18,24 @@ export type DiscoveryVisaStatus = 'sponsorship_offered' | 'no_sponsorship' | 'au
 export type DiscoveryMatchCategory = 'strong_match' | 'partial_match' | 'weak_match' | 'no_match'
 export type DiscoverySort = 'relevance' | 'newest' | 'company'
 
+export type DiscoveryProvider =
+  | 'greenhouse'
+  | 'lever'
+  | 'ashby'
+  | 'remoteok'
+  | 'remotive'
+  | 'himalayas'
+  | 'jobicy'
+  | 'arbeitnow'
+  | 'weworkremotely'
+  | 'workingnomads'
+  | 'hackernews'
+  | 'getonboard'
+
 export interface DiscoveryBoard {
   id: string
-  provider: 'greenhouse' | 'lever' | 'ashby'
+  provider: DiscoveryProvider
+  source_kind: 'company_board' | 'job_feed'
   board_key: string
   company_name: string
   careers_url: string | null
@@ -65,11 +80,22 @@ export interface DiscoveryState {
   notes: string | null
 }
 
+export interface DiscoverySourceLink {
+  provider: string
+  source_name: string
+  url: string
+}
+
 export interface DiscoveryPosting {
   id: string
   title: string
   company_name: string
   provider: string
+  /** Who published the listing (credited, with a link back, on every card). */
+  source_name: string
+  source_kind: 'company_board' | 'job_feed'
+  /** The same job found on other sources; shown once, with these links. */
+  also_listed_on: DiscoverySourceLink[]
   location: string | null
   work_mode: DiscoveryWorkMode | 'unknown'
   regions: DiscoveryRegion[]
@@ -82,6 +108,8 @@ export interface DiscoveryPosting {
   listing_status: 'active' | 'expired'
   canonical_url: string
   application_url: string | null
+  /** The opening of the description (about 400 characters); the full text comes from the detail endpoint. */
+  snippet: string | null
   contacts: DiscoveryContact[]
   score: number
   match_category: DiscoveryMatchCategory
@@ -114,7 +142,15 @@ export interface DiscoveryRun {
   errors_count: number
   started_at: string
   completed_at: string | null
-  summary: { errors?: { company: string; code: string }[]; failure?: string }
+  summary: {
+    errors?: { company: string; code: string }[]
+    failure?: string
+    /** Sources this run reads; boards_checked counts up to it while the run is going. */
+    total_boards?: number
+    /** Last progress save; a running run silent for 3 minutes was interrupted. */
+    heartbeat_at?: string
+    liveness?: { checked: number; closed: number; unknown: number }
+  }
 }
 
 export interface DiscoveryFilters {
@@ -132,6 +168,7 @@ export interface DiscoveryFilters {
   min_score?: number
   company?: string
   sort?: DiscoverySort
+  has_email?: boolean
   limit?: number
   offset?: number
 }

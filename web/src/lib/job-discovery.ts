@@ -29,6 +29,8 @@ export interface JobSearchState {
   postedWithinDays: number
   minScore: number
   sort: DiscoverySort
+  /** Only listings that print a recruitment or company email address. */
+  hasEmail: boolean
 }
 
 export const DEFAULT_SEARCH: JobSearchState = {
@@ -46,6 +48,7 @@ export const DEFAULT_SEARCH: JobSearchState = {
   postedWithinDays: 0,
   minScore: 0,
   sort: 'relevance',
+  hasEmail: false,
 }
 
 export const WORK_MODE_LABELS: Record<DiscoveryWorkMode, string> = {
@@ -122,6 +125,7 @@ export function toFilters(state: JobSearchState, page: { limit?: number; offset?
     min_score: state.minScore || undefined,
     company: state.company.trim() || undefined,
     sort: state.sort,
+    has_email: state.hasEmail || undefined,
     limit: page.limit,
     offset: page.offset,
   }
@@ -141,10 +145,11 @@ export function searchFromProfile(profile: DiscoveryProfile | null): Partial<Job
   }
 }
 
-/** Search state -> the profile saved as the user's defaults. Target roles and the auto-outreach choice are kept. */
+/** Search state -> the profile saved as the user's defaults. Emails are only ever sent from a selection, never
+ * automatically, so auto_outreach is always saved off. */
 export function profileFromSearch(
   state: JobSearchState,
-  base: Pick<DiscoveryProfile, 'name' | 'target_roles' | 'auto_outreach'>,
+  base: Pick<DiscoveryProfile, 'name' | 'target_roles'>,
 ): DiscoveryProfile {
   return {
     name: base.name || 'My job search',
@@ -156,7 +161,7 @@ export function profileFromSearch(
     exclude_regions: state.excludeRegions,
     include_unknown_region: state.includeUnknownRegion,
     visa_preference: state.visa,
-    auto_outreach: base.auto_outreach,
+    auto_outreach: false,
   }
 }
 
@@ -173,7 +178,8 @@ export function activeFilterCount(state: JobSearchState): number {
     state.include.length +
     state.exclude.length +
     (state.postedWithinDays ? 1 : 0) +
-    (state.minScore ? 1 : 0)
+    (state.minScore ? 1 : 0) +
+    (state.hasEmail ? 1 : 0)
   )
 }
 
@@ -207,16 +213,28 @@ export function outreachJobText(detail: DiscoveryPostingDetail): string {
   return `${header}\n\n${detail.description}`.trim()
 }
 
-/** Pages to refresh on open: never run, or last finished more than `maxAgeMs` ago. Running runs are left alone. */
+/** A "running" run that has not saved progress for 3 minutes: its server stopped, so it will never finish. */
+export function isStalled(run: DiscoveryRun | null, now: number): boolean {
+  if (!run || run.status !== 'running') return false
+  const beat = Date.parse(run.summary.heartbeat_at ?? run.started_at)
+  return Number.isNaN(beat) || now - beat > 3 * 60 * 1000
+}
+
+/** Pages to refresh on open: never run, a stalled run, or last finished more than `maxAgeMs` ago. */
 export function needsRefresh(run: DiscoveryRun | null, now: number, maxAgeMs = 6 * 60 * 60 * 1000): boolean {
   if (!run) return true
-  if (run.status === 'running') return false
+  if (run.status === 'running') return isStalled(run, now)
   const finished = run.completed_at ? Date.parse(run.completed_at) : Date.parse(run.started_at)
   return Number.isNaN(finished) || now - finished > maxAgeMs
 }
 
 export function isEmailed(posting: Pick<DiscoveryPosting, 'state'>): boolean {
   return posting.state.outreach_status === 'sent'
+}
+
+/** Jobs a bulk "Send emails" can include: an address is printed in the listing and it was not emailed already. */
+export function canBulkEmail(posting: Pick<DiscoveryPosting, 'contacts' | 'state'>): boolean {
+  return emailRoute(posting) !== null && !isEmailed(posting) && !posting.state.hidden
 }
 
 export function timeAgo(iso: string | null, now: number): string {
