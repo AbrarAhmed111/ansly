@@ -46,6 +46,8 @@ const MAX_OPTIONS = 40
 
 const clip = (text: string, limit: number) => (text.length > limit ? `${text.slice(0, limit - 1)}…` : text)
 const quote = (text: string) => `"${text.replace(/"/g, "'")}"`
+/** Limit for URLs the agent may navigate to; the backend requires them verbatim in the snapshot (max 4000). */
+const MAX_URL_CHARS = 2000
 
 function hasLayout(doc: Document): boolean {
   const rect = doc.documentElement.getBoundingClientRect()
@@ -198,7 +200,8 @@ function describe(el: HTMLElement, starred: boolean): string {
   } else {
     parts.push(quote(buttonName(el)))
     if (el instanceof HTMLAnchorElement && el.href && !el.href.startsWith('javascript:')) {
-      parts.push(`href=${quote(clip(el.href, 180))}`)
+      // Full URL: the backend accepts `navigate` only when the URL appears verbatim in the snapshot.
+      parts.push(`href=${quote(clip(el.href, MAX_URL_CHARS))}`)
       if (el.target === '_blank') parts.push('new-tab')
     }
     if (el instanceof HTMLButtonElement && el.type === 'submit') parts.push('type=submit')
@@ -313,7 +316,7 @@ export function snapshotPage(doc: Document, options: SnapshotOptions = {}): Page
   const starredSet = new Set(starred)
   const lines = candidates.map((el, index) => `[${index}] ${describe(el, starredSet.has(el))}`)
   const frames = crossOrigin.slice(0, 5).map((frame) =>
-    `FRAME (cross-origin; contents not visible, open with navigate) title=${quote(clip(frame.title || '', 60))} src=${quote(clip(frame.src, 300))} @${regionOf(frame)}`,
+    `FRAME (cross-origin; contents not visible, open with navigate) title=${quote(clip(frame.title || '', 60))} src=${quote(clip(frame.src, MAX_URL_CHARS))} @${regionOf(frame)}`,
   )
   const context = contextLines(roots, ignore)
   const excerpt = pageExcerpt(doc)

@@ -52,6 +52,13 @@ describe('snapshotPage', () => {
     expect(snap.elements[indexIn('"Apply now"', snap.text)]).toBe(starred)
   })
 
+  it('keeps a long link URL whole so the agent can navigate to it', () => {
+    const url = `https://jobs.example.com/apply?token=${'a'.repeat(400)}&lang=en`
+    document.body.innerHTML = `<main><a href="${url}">Apply on company site</a></main>`
+    const snap = snapshotPage(document)
+    expect(snap.text).toContain(`href="${url}"`)
+  })
+
   it('changes its fingerprint when a field changes', () => {
     document.body.innerHTML = '<input aria-label="Name">'
     const before = snapshotPage(document).fingerprint
