@@ -7,9 +7,11 @@ user's token, so row-level security applies to them.
 """
 
 import asyncio
+import json
 import logging
+import time
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlparse
 from uuid import UUID
 
@@ -22,8 +24,8 @@ from src.app.core.config import get_settings
 from src.app.core.http import shared_client
 from src.app.core.rate_limit import check_rate_limit
 from src.app.db.rest import SupabaseError, SupabaseRest
-from src.app.discovery import ingest, signals
-from src.app.discovery.adapters import AdapterError, adapter_for
+from src.app.discovery import ingest, liveness, signals
+from src.app.discovery.adapters import SOURCE_NAMES, AdapterError, adapter_for
 from src.app.discovery.boards import BoardUrlError, board_listing_url, parse_board_url
 from src.app.discovery.matching import profile_terms
 from src.app.discovery.search import (
@@ -33,6 +35,7 @@ from src.app.discovery.search import (
     SearchCriteria,
     UserContext,
     clean_terms,
+    dedupe,
     normalize_url,
     posting_status,
     score_for,
@@ -52,6 +55,7 @@ from src.app.schemas.job_discovery import (
     PostingPage,
     RefreshRequest,
     RunOut,
+    SourceLink,
     StateIn,
     StateOut,
 )
@@ -60,8 +64,9 @@ logger = logging.getLogger("JobDiscovery")
 
 router = APIRouter(prefix="/jobs/discovery", tags=["Job Discovery"])
 
-MAX_REFRESH_BOARDS = 25
-MAX_POSTING_ROWS = 2000
+MAX_REFRESH_BOARDS = 400
+REFRESH_CONCURRENCY = 6
+MAX_POSTING_ROWS = 6000
 RUN_COLUMNS = ("id,status,boards_checked,discovered_count,updated_count,expired_count,duplicates_skipped,"
                "errors_count,started_at,completed_at,summary")
 
@@ -77,7 +82,8 @@ def _db_error(message: str, error: SupabaseError) -> HTTPException:
 
 def _board_out(row: Dict[str, Any]) -> BoardOut:
     return BoardOut(
-        id=row["id"], provider=row["provider"], board_key=row["board_key"], company_name=row["company_name"],
+        id=row["id"], provider=row["provider"], source_kind=row.get("source_kind") or "company_board",
+        board_key=row["board_key"], company_name=row["company_name"],
         careers_url=row.get("official_careers_url") or board_listing_url(row["provider"], row["board_key"]),
         verification_status=row["verification_status"], is_enabled=row["is_enabled"],
         last_checked_at=row.get("last_checked_at"), last_success_at=row.get("last_success_at"),
@@ -140,32 +146,129 @@ def _state_out(flags: Dict[str, Any], statuses: List[str]) -> StateOut:
     )
 
 
+def _source_links(items: List[Dict[str, Any]]) -> List[SourceLink]:
+    return [SourceLink(provider=i["provider"], source_name=SOURCE_NAMES.get(i["provider"], i["provider"]), url=i["url"])
+            for i in items if i.get("url")]
+
+
 def _posting_out(posting: Dict[str, Any], flags: Dict[str, Any], fit: Any) -> PostingOut:
     board = posting.get("job_boards") or {}
+    provider = board.get("provider") or ""
     statuses = sorted(posting_status(flags))
     return PostingOut(
         id=posting["id"], title=posting["title"], company_name=posting["company_name"],
-        provider=board.get("provider") or "", location=posting.get("location"), work_mode=posting["work_mode"],
+        provider=provider, source_name=SOURCE_NAMES.get(provider, provider),
+        source_kind=board.get("source_kind") or "company_board",
+        also_listed_on=_source_links(posting.get("also_listed_on") or []),
+        location=posting.get("location"), work_mode=posting["work_mode"],
         regions=posting.get("regions") or [], visa_status=posting["visa_status"],
         employment_type=posting.get("employment_type"), department=posting.get("department"),
         published_at=posting.get("published_at"), first_seen_at=posting["first_seen_at"],
         last_seen_at=posting["last_seen_at"], listing_status=posting["listing_status"],
         canonical_url=posting["canonical_url"], application_url=posting.get("application_url"),
+        snippet=posting.get("description_snippet"),
         contacts=_contacts(posting), score=fit.score, match_category=fit.category,
         matched_skills=fit.matched_skills, missing_skills=fit.missing_skills, reason=fit.reason,
         state=_state_out(flags, statuses),
     )
 
 
-async def _load_postings(service: SupabaseRest) -> List[Dict[str, Any]]:
-    return await service.select("job_postings", {
-        "select": "*,job_boards!inner(provider,is_enabled,verification_status)",
+# Regions a wanted region is reachable from: Pakistan and India sit inside Asia, everything inside Worldwide.
+_REGION_REACH = {"pakistan": ("pakistan", "asia"), "india": ("india", "asia")}
+
+
+def _term(value: str) -> str:
+    """A keyword safe inside a PostgREST filter expression."""
+    return "".join(ch for ch in value if ch not in ',()"*\\:{}').strip()[:60]
+
+
+def _db_filters(criteria: Optional[SearchCriteria]) -> Dict[str, str]:
+    """The user's filters as PostgREST conditions, so they search the whole cache rather than only the newest rows.
+    Python applies the same filters again afterwards (search.matches), so both always agree."""
+    params: Dict[str, str] = {}
+    if criteria is None:
+        return params
+    ands: List[str] = []
+    if criteria.work_modes:
+        params["work_mode"] = f"in.({','.join(criteria.work_modes)})"
+    if criteria.regions:
+        reach = {"worldwide"}
+        for region in criteria.regions:
+            reach.update(_REGION_REACH.get(region, (region,)))
+        region_or = f"regions.ov.{{{','.join(sorted(reach))}}}"
+        ands.append(f"or({region_or},regions.eq.{{}})" if criteria.include_unknown_region else region_or)
+    if criteria.visa_preference == "sponsorship_offered":
+        params["visa_status"] = "eq.sponsorship_offered"
+    elif criteria.visa_preference == "no_authorization_required":
+        params["visa_status"] = "not.in.(authorization_required,no_sponsorship)"
+    if criteria.has_email:
+        params["contact_emails"] = "neq.[]"
+    if criteria.company and _term(criteria.company):
+        params["company_name"] = f"ilike.*{_term(criteria.company)}*"
+    if criteria.posted_within_days:
+        since = (datetime.now(timezone.utc) - timedelta(days=criteria.posted_within_days)).isoformat()
+        ands.append(f"or(published_at.gte.{since},and(published_at.is.null,first_seen_at.gte.{since}))")
+    tokens = [t for t in (_term(x) for x in criteria.query.split()) if t]
+    for token in tokens:
+        ands.append(f"or(title.ilike.*{token}*,company_name.ilike.*{token}*,description.ilike.*{token}*)")
+    words = [t for t in (_term(x) for x in criteria.include) if t]
+    if words:
+        one = [f"or(title.ilike.*{w}*,description.ilike.*{w}*)" for w in words]
+        ands.extend(one if criteria.include_mode == "all" else [f"or({','.join(c[3:-1] for c in one)})"])
+    for word in (t for t in (_term(x) for x in criteria.exclude) if t):
+        ands.append(f"title.not.ilike.*{word}*")
+        ands.append(f"description.not.ilike.*{word}*")
+    if ands:
+        params["and"] = f"({','.join(ands)})"
+    return params
+
+
+# Everything a result card needs, without the description: 1,000 rows of this are ~0.6 MB, with descriptions ~6.5 MB.
+LIST_COLUMNS = (
+    "id,board_id,canonical_url,application_url,title,company_name,location,work_mode,regions,visa_status,"
+    "employment_type,department,contact_emails,published_at,first_seen_at,last_seen_at,listing_status,dedupe_key,"
+    "stack_terms,description_snippet,job_boards!inner(provider,is_enabled,verification_status,source_kind)"
+)
+# Shared posting rows per filter set, for a few seconds: "Show more" and quick filter changes reuse them, while
+# a running refresh still shows new jobs within moments. Rows are public listings; user state is applied per request.
+_ROWS_CACHE: Dict[str, Tuple[float, List[Dict[str, Any]]]] = {}
+ROWS_CACHE_SECONDS = 15.0
+PARALLEL_PAGES = 6
+PAGE_ROWS = 1000  # Supabase returns at most 1,000 rows per request
+
+
+async def _load_postings(service: SupabaseRest, criteria: Optional[SearchCriteria] = None) -> List[Dict[str, Any]]:
+    """Every posting that passes the database filters, newest first, up to MAX_POSTING_ROWS, read in pages."""
+    params = {
+        "select": LIST_COLUMNS,
         "job_boards.is_enabled": "eq.true",
         "job_boards.verification_status": "neq.disabled",
         "listing_status": "eq.active",
-        "order": "last_seen_at.desc",
-        "limit": str(MAX_POSTING_ROWS),
-    })
+        **_db_filters(criteria),
+        "order": "published_at.desc.nullslast,id",
+    }
+    key = json.dumps(params, sort_keys=True)
+    cached = _ROWS_CACHE.get(key)
+    if cached and time.monotonic() - cached[0] < ROWS_CACHE_SECONDS:
+        return cached[1]
+
+    async def page(offset: int) -> List[Dict[str, Any]]:
+        return await service.select("job_postings", {**params, "limit": str(PAGE_ROWS), "offset": str(offset)})
+
+    rows = await page(0)
+    if len(rows) == PAGE_ROWS:
+        # More than one page: read the rest in parallel instead of one after another.
+        offsets = list(range(PAGE_ROWS, MAX_POSTING_ROWS, PAGE_ROWS))
+        for start in range(0, len(offsets), PARALLEL_PAGES):
+            pages = await asyncio.gather(*(page(o) for o in offsets[start:start + PARALLEL_PAGES]))
+            for chunk in pages:
+                rows.extend(chunk)
+            if any(len(chunk) < PAGE_ROWS for chunk in pages):
+                break
+    if len(_ROWS_CACHE) > 200:
+        _ROWS_CACHE.clear()
+    _ROWS_CACHE[key] = (time.monotonic(), rows)
+    return rows
 
 
 def _safe_http_url(value: Optional[str]) -> Optional[str]:
@@ -218,7 +321,8 @@ async def save_profile(body: DiscoveryProfileIn, user: AuthUser = Depends(get_cu
 
 
 @router.get("/boards", response_model=List[BoardOut], summary="Verified company job boards Ansly reads")
-async def list_boards(service: SupabaseRest = Depends(get_service_rest)) -> List[BoardOut]:
+async def list_boards(user: AuthUser = Depends(get_current_user),
+                      service: SupabaseRest = Depends(get_service_rest)) -> List[BoardOut]:
     try:
         rows = await service.select("job_boards", {"order": "company_name.asc", "limit": "500"})
     except SupabaseError as e:
@@ -269,43 +373,67 @@ async def nominate_board(body: BoardNominateRequest, user: AuthUser = Depends(ge
 
 
 async def _run_refresh(run_id: str, board_ids: List[str], user_token: str) -> None:
-    """Background refresh of boards that are due (or the ones named). Writes the run row as it goes."""
+    """Background refresh. Each source is stored as soon as it is read and the run row is updated after every
+    source, so the page shows jobs while the rest are still loading. Feeds go first: they carry the most jobs."""
     settings = get_settings()
     service = SupabaseRest(settings, settings.SUPABASE_SERVICE_ROLE_KEY)
     user_rest = SupabaseRest(settings, user_token)
     totals = {"boards_checked": 0, "discovered_count": 0, "updated_count": 0, "expired_count": 0,
               "duplicates_skipped": 0, "errors_count": 0}
     errors: List[Dict[str, str]] = []
+    summary: Dict[str, Any] = {"errors": errors, "total_boards": 0}
+    lock = asyncio.Lock()
+
+    async def save(status_value: str = "running", **extra: Any) -> None:
+        # heartbeat_at shows the run is alive; a run silent for RUN_STALE_AFTER was interrupted (a server restart).
+        values: Dict[str, Any] = {**totals, "status": status_value,
+                                  "summary": {**summary, "errors": errors[:50], "heartbeat_at": _now_iso()}, **extra}
+        try:
+            await user_rest.update("job_discovery_runs", {"id": f"eq.{run_id}"}, values)
+        except SupabaseError as e:
+            logger.warning(f"Could not save discovery run progress {run_id}: {e}")
+
     try:
         if board_ids:
             boards = await service.select("job_boards", {"id": f"in.({','.join(board_ids)})",
                                                          "is_enabled": "eq.true", "limit": "100"})
         else:
             boards = await ingest.due_boards(service, MAX_REFRESH_BOARDS)
+        boards.sort(key=lambda b: 0 if b.get("source_kind") == "job_feed" else 1)
+        chosen = boards[:MAX_REFRESH_BOARDS]
+        summary["total_boards"] = len(chosen)
+        await save()
         client = shared_client()
-        for board in boards[:MAX_REFRESH_BOARDS]:
-            result = await ingest.refresh_board(service, board, client)
-            totals["boards_checked"] += 1
-            totals["discovered_count"] += result.created
-            totals["updated_count"] += result.updated
-            totals["expired_count"] += result.expired
-            totals["duplicates_skipped"] += result.duplicates_skipped
-            if not result.ok:
-                totals["errors_count"] += 1
-                errors.append({"company": board["company_name"], "code": result.error_code or "error"})
-        await user_rest.update("job_discovery_runs", {"id": f"eq.{run_id}"}, {
-            **totals, "status": "completed", "completed_at": _now_iso(),
-            "summary": {"errors": errors[:50]},
-        })
+        gate = asyncio.Semaphore(REFRESH_CONCURRENCY)
+
+        async def one(board: Dict[str, Any]) -> None:
+            async with gate:
+                try:
+                    result = await ingest.refresh_board(service, board, client)
+                except SupabaseError as e:  # One board's database error must not stop the others.
+                    logger.error(f"Job discovery could not store board {board['id']}: {e}")
+                    result = ingest.BoardRefreshResult(board_id=board["id"], ok=False, error_code="store_failed")
+            async with lock:
+                totals["boards_checked"] += 1
+                totals["discovered_count"] += result.created
+                totals["updated_count"] += result.updated
+                totals["expired_count"] += result.expired
+                totals["duplicates_skipped"] += result.duplicates_skipped
+                if not result.ok:
+                    totals["errors_count"] += 1
+                    errors.append({"company": board["company_name"], "code": result.error_code or "error"})
+                await save()
+
+        await asyncio.gather(*(one(b) for b in chosen))
+        # Then open the least recently checked feed postings and close any whose page is gone.
+        sweep = await ingest.sweep_liveness(service, client)
+        totals["expired_count"] += sweep["closed"]
+        summary["liveness"] = sweep
+        await save("completed", completed_at=_now_iso())
     except Exception as e:  # The run row must end in a terminal state even when something unexpected fails.
         logger.exception(f"Job discovery run {run_id} failed: {e}")
-        try:
-            await user_rest.update("job_discovery_runs", {"id": f"eq.{run_id}"}, {
-                **totals, "status": "failed", "completed_at": _now_iso(),
-                "summary": {"errors": errors[:50], "failure": "unexpected"},
-            })
-        except SupabaseError:
-            logger.error(f"Could not mark job discovery run {run_id} as failed")
+        summary["failure"] = "unexpected"
+        await save("failed", completed_at=_now_iso())
 
 
 @router.post("/refresh", response_model=RunOut, status_code=status.HTTP_202_ACCEPTED,
@@ -314,19 +442,42 @@ async def refresh(body: RefreshRequest, background: BackgroundTasks, user: AuthU
                   rest: SupabaseRest = Depends(get_rest), service: SupabaseRest = Depends(get_service_rest)) -> RunOut:
     await check_rate_limit(rest, get_settings().RATE_LIMIT_PER_MINUTE)
     try:
-        running = await rest.select("job_discovery_runs", {"status": "eq.running", "limit": "1",
-                                                           "started_at": f"gte.{_stale_cutoff()}"})
-        if running:
-            return _run_out(running[0])
+        running = await rest.select("job_discovery_runs", {"status": "eq.running", "order": "started_at.desc"})
+        for run in running:
+            if _alive(run):
+                return _run_out(run)
+            # Its server process stopped (a deploy or restart) before it finished: close it, keep what it stored.
+            await rest.update("job_discovery_runs", {"id": f"eq.{run['id']}"}, {
+                "status": "failed", "completed_at": _now_iso(),
+                "summary": {**(run.get("summary") or {}), "failure": "interrupted"},
+            })
         row = await rest.insert("job_discovery_runs", {"user_id": str(user.id), "status": "running"})
+        # Two requests at the same moment (two tabs, a double click) can both get here. The earliest run wins;
+        # a later one closes itself and hands back the winner, so sources are never read twice in parallel.
+        live = [r for r in await rest.select("job_discovery_runs", {"status": "eq.running", "order": "started_at.asc"})
+                if _alive(r)]
+        first = live[0] if live else row
+        if first["id"] != row["id"]:
+            await rest.update("job_discovery_runs", {"id": f"eq.{row['id']}"}, {
+                "status": "failed", "completed_at": _now_iso(), "summary": {"failure": "duplicate"}})
+            return _run_out(first)
     except SupabaseError as e:
         raise _db_error("Could not start a discovery run", e) from e
     background.add_task(_run_refresh, row["id"], [str(b) for b in body.board_ids], user.token)
     return _run_out(row)
 
 
-def _stale_cutoff() -> str:
-    return (datetime.now(timezone.utc) - timedelta(minutes=15)).isoformat()
+RUN_STALE_AFTER = timedelta(minutes=3)
+
+
+def _alive(run: Dict[str, Any]) -> bool:
+    """A running run that saved progress recently. Runs save after every source, so silence means it stopped."""
+    stamp = (run.get("summary") or {}).get("heartbeat_at") or run.get("started_at")
+    try:
+        when = datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    return datetime.now(timezone.utc) - when < RUN_STALE_AFTER
 
 
 def _run_out(row: Dict[str, Any]) -> RunOut:
@@ -367,6 +518,7 @@ async def list_postings(
     min_score: int = Query(default=0, ge=0, le=100),
     company: str = Query(default="", max_length=200),
     sort: str = "relevance",
+    has_email: bool = False,
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0, le=5000),
     user: AuthUser = Depends(get_current_user),
@@ -385,13 +537,6 @@ async def list_postings(
     regions = [r for r in dict.fromkeys(region) if r in signals.REGIONS]
     if len(regions) != len(set(region)):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Unknown region filter.")
-    try:
-        profile = await _active_profile(rest)
-        ctx = await _user_context(rest, profile)
-        postings = await _load_postings(service)
-    except SupabaseError as e:
-        raise _db_error("Could not load postings", e) from e
-
     criteria = SearchCriteria(
         work_modes=[m for m in dict.fromkeys(work_mode) if m in ("remote", "hybrid", "onsite")],
         regions=regions,
@@ -400,7 +545,14 @@ async def list_postings(
         visa_preference=visa, include=clean_terms(include), include_mode=include_mode,
         exclude=clean_terms(exclude), query=q.strip(), statuses=list(dict.fromkeys(status_filter)),
         posted_within_days=posted_within_days, min_score=min_score, company=company.strip(), sort=sort,
+        has_email=has_email,
     )
+    try:
+        profile = await _active_profile(rest)
+        ctx = await _user_context(rest, profile)
+        postings = dedupe(await _load_postings(service, criteria), ctx)
+    except SupabaseError as e:
+        raise _db_error("Could not load postings", e) from e
     counts: Dict[str, int] = {s: 0 for s in ("new", "saved", "clicked", "applied", "emailed", "hidden")}
     for posting in postings:
         for s in posting_status(state_flags(ctx.states.get(posting["id"]), posting, ctx)):
@@ -417,16 +569,27 @@ async def get_posting(posting_id: UUID, user: AuthUser = Depends(get_current_use
                       rest: SupabaseRest = Depends(get_rest), service: SupabaseRest = Depends(get_service_rest)):
     try:
         rows = await service.select("job_postings", {
-            "id": f"eq.{posting_id}", "select": "*,job_boards!inner(provider,is_enabled,verification_status)",
+            "id": f"eq.{posting_id}", "select": "*,job_boards!inner(provider,is_enabled,verification_status,source_kind)",
             "job_boards.is_enabled": "eq.true", "limit": "1",
         })
         if not rows:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "This job is no longer available.")
+        twins: List[Dict[str, Any]] = []
+        if rows[0].get("dedupe_key"):
+            twins = await service.select("job_postings", {
+                "dedupe_key": f"eq.{rows[0]['dedupe_key']}", "listing_status": "eq.active",
+                "select": "id,board_id,canonical_url,job_boards!inner(provider,is_enabled)",
+                "job_boards.is_enabled": "eq.true", "limit": "20",
+            })
         profile = await _active_profile(rest)
         ctx = await _user_context(rest, profile)
     except SupabaseError as e:
         raise _db_error("Could not load this posting", e) from e
     posting = rows[0]
+    posting["also_listed_on"] = [
+        {"provider": (t.get("job_boards") or {}).get("provider") or "", "url": t.get("canonical_url")}
+        for t in twins if t["id"] != posting["id"] and t.get("board_id") != posting.get("board_id")
+    ]
     flags = state_flags(ctx.states.get(posting["id"]), posting, ctx)
     base = _posting_out(posting, flags, score_for(posting, ctx))
     return PostingDetailOut(**base.model_dump(), description=posting.get("description") or "")
@@ -487,6 +650,13 @@ async def open_application(posting_id: UUID, user: AuthUser = Depends(get_curren
         url = _safe_http_url(rows[0].get("application_url")) or _safe_http_url(rows[0].get("canonical_url"))
         if not url:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "This job has no usable application link.")
+        # Check the page is still live before sending the user there; only clear proof closes the job.
+        verdict = await liveness.check_url(shared_client(), url)
+        if verdict.state == "dead":
+            await service.update("job_postings", {"id": f"eq.{posting_id}"}, {
+                "listing_status": "expired", "expired_reason": verdict.reason, "last_verified_at": _now_iso()})
+            raise HTTPException(status.HTTP_410_GONE,
+                                "This job has closed: its application page is gone or no longer accepts applications.")
         now = _now_iso()
         current = await _state_row(rest, posting_id)
         if current:

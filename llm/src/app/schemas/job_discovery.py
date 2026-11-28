@@ -20,6 +20,7 @@ class BoardNominateRequest(BaseModel):
 class BoardOut(BaseModel):
     id: UUID
     provider: str
+    source_kind: Literal["company_board", "job_feed"] = "company_board"
     board_key: str
     company_name: str
     careers_url: Optional[str] = None
@@ -100,11 +101,20 @@ class StateOut(BaseModel):
     notes: Optional[str] = None
 
 
+class SourceLink(BaseModel):
+    provider: str
+    source_name: str
+    url: str
+
+
 class PostingOut(BaseModel):
     id: UUID
     title: str
     company_name: str
     provider: str
+    source_name: str = ""
+    source_kind: Literal["company_board", "job_feed"] = "company_board"
+    also_listed_on: List[SourceLink] = Field(default_factory=list)
     location: Optional[str] = None
     work_mode: str
     regions: List[str]
@@ -117,6 +127,7 @@ class PostingOut(BaseModel):
     listing_status: str
     canonical_url: str
     application_url: Optional[str] = None
+    snippet: Optional[str] = None
     contacts: List[ContactOut]
     score: int
     match_category: str

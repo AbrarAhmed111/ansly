@@ -11,7 +11,7 @@ from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 from urllib.parse import urlsplit
 
 from src.app.discovery import signals
-from src.app.discovery.matching import FitScore, score_posting
+from src.app.discovery.matching import FitScore, score_posting, stack_terms_in
 
 STATUSES = ("new", "saved", "clicked", "applied", "emailed", "hidden")
 SORTS = ("relevance", "newest", "company")
@@ -37,6 +37,7 @@ class SearchCriteria:
     min_score: int = 0
     company: str = ""
     sort: str = "relevance"
+    has_email: bool = False
 
 
 @dataclass
@@ -152,26 +153,38 @@ def matches(posting: Dict[str, Any], flags: Dict[str, Any], criteria: SearchCrit
             return False
     if not _visa_ok(posting.get("visa_status") or "unknown", criteria.visa_preference):
         return False
-    text = _haystack(posting)
-    if criteria.include:
-        needles = [k.lower() for k in criteria.include]
-        if criteria.include_mode == "all":
-            if not all(n in text for n in needles):
-                return False
-        elif not any(n in text for n in needles):
-            return False
-    if any(k.lower() in text for k in criteria.exclude if k):
-        return False
-    if criteria.query and not all(token in text for token in criteria.query.lower().split()):
+    if criteria.has_email and not any(c.get("contact_type") in ("recruitment", "general_company_contact")
+                                      for c in posting.get("contact_emails") or []):
         return False
     if criteria.company and criteria.company.lower() not in (posting.get("company_name") or "").lower():
         return False
+    # Search loads rows without their description; the database already applied the text filters to those.
+    if "description" in posting:
+        text = _haystack(posting)
+        if criteria.include:
+            needles = [k.lower() for k in criteria.include]
+            if criteria.include_mode == "all":
+                if not all(n in text for n in needles):
+                    return False
+            elif not any(n in text for n in needles):
+                return False
+        if any(k.lower() in text for k in criteria.exclude if k):
+            return False
+        if criteria.query and not all(token in text for token in criteria.query.lower().split()):
+            return False
     return _within(posting, criteria.posted_within_days, now)
 
 
 def score_for(posting: Dict[str, Any], ctx: UserContext) -> FitScore:
+    """Score from the stack terms stored with the posting. A row stored before stack terms existed (an empty list
+    and no description loaded) scores from its title until its source's next refresh."""
+    terms = posting.get("stack_terms")
+    if "description" in posting and not terms:
+        terms = None  # full row: read the terms from its text
+    elif not terms:
+        terms = sorted(stack_terms_in(posting.get("title") or ""))
     return score_posting(posting.get("title") or "", posting.get("description") or "", ctx.profile_skills,
-                         ctx.target_roles, ctx.include_keywords)
+                         ctx.target_roles, ctx.include_keywords, terms=terms)
 
 
 def _published_key(posting: Dict[str, Any]) -> str:
@@ -212,3 +225,55 @@ def clean_terms(values: Iterable[str], limit: int = 30, size: int = 60) -> List[
         if len(seen) >= limit:
             break
     return seen
+
+
+def _rank(posting: Dict[str, Any], ctx: UserContext) -> Tuple[int, int, str]:
+    """Which copy of a duplicated job to show: one the user already acted on, then the company's own board (the
+    official application route), then the newest."""
+    state = ctx.states.get(posting["id"]) or {}
+    interacted = any(state.get(k) for k in ("saved", "clicked_at", "applied_at", "outreach_id", "hidden"))
+    direct = (posting.get("job_boards") or {}).get("source_kind", "company_board") == "company_board"
+    return (0 if interacted else 1, 0 if direct else 1, _published_key(posting))
+
+
+def dedupe(postings: Iterable[Dict[str, Any]], ctx: UserContext) -> List[Dict[str, Any]]:
+    """One posting per job. Copies of the same job (same dedupe key) on *different* sources collapse into one,
+    which lists where else it appears and keeps every email address any copy printed. Two postings on the same
+    board are always different jobs and are never merged."""
+    groups: Dict[str, List[Dict[str, Any]]] = {}
+    order: List[str] = []
+    for posting in postings:
+        key = posting.get("dedupe_key") or f"id:{posting['id']}"
+        if key not in groups:
+            groups[key] = []
+            order.append(key)
+        groups[key].append(posting)
+
+    shown: List[Dict[str, Any]] = []
+    for key in order:
+        members = groups[key]
+        if len(members) == 1:
+            shown.append({**members[0], "also_listed_on": []})
+            continue
+        # Best copy first (newest sorts last in ascending order, so sort newest-first within each rank).
+        members = sorted(members, key=lambda p: _published_key(p), reverse=True)
+        members = sorted(members, key=lambda p: _rank(p, ctx)[:2])
+        reps: List[Dict[str, Any]] = []
+        for member in members:
+            target = next((r for r in reps if member["board_id"] not in r["_boards"]), None)
+            if target is None:
+                reps.append({**member, "also_listed_on": [], "_boards": {member["board_id"]}})
+                continue
+            target["_boards"].add(member["board_id"])
+            target["also_listed_on"].append({
+                "provider": (member.get("job_boards") or {}).get("provider") or "",
+                "url": member.get("canonical_url"),
+            })
+            emails = {c.get("email") for c in target.get("contact_emails") or []}
+            extra = [c for c in member.get("contact_emails") or [] if c.get("email") not in emails]
+            if extra:
+                target["contact_emails"] = [*(target.get("contact_emails") or []), *extra]
+        for rep in reps:
+            rep.pop("_boards", None)
+            shown.append(rep)
+    return shown

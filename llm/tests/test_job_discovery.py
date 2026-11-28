@@ -403,7 +403,14 @@ async def test_state_is_per_user_and_hidden_postings_leave_the_default_list(api)
     assert user_rest.tables["job_user_states"][0]["user_id"] == USER_ID
 
 
-async def test_apply_records_click_and_returns_only_http_links(api):
+async def test_apply_records_click_and_returns_only_http_links(api, monkeypatch):
+    from src.app.api.routes import job_discovery as routes
+    from src.app.discovery.liveness import Liveness
+
+    async def alive(client, url):
+        return Liveness("alive")
+
+    monkeypatch.setattr(routes.liveness, "check_url", alive)
     _, service = api
     posting = service.tables["job_postings"][0]
     async with await _client() as client:
@@ -436,3 +443,290 @@ async def test_discovery_needs_server_credential(monkeypatch):
 
 def test_profile_round_trip_serializes_as_json():
     assert json.loads(json.dumps({"regions": ["asia"]}))["regions"] == ["asia"]
+
+
+def test_has_email_keeps_only_listings_that_print_an_address():
+    with_email = dict(POSTINGS[0], contact_emails=[{"email": "jobs@acme.io", "contact_type": "recruitment"}])
+    results = search([with_email, *POSTINGS[1:]], SearchCriteria(has_email=True), UserContext(), NOW)
+    assert _ids(results) == ["w"]
+
+
+@pytest.mark.parametrize("method, path", [
+    ("GET", "/api/v1/jobs/discovery/boards"),
+    ("GET", "/api/v1/jobs/discovery/postings"),
+    ("GET", "/api/v1/jobs/discovery/profile"),
+    ("POST", "/api/v1/jobs/discovery/refresh"),
+])
+async def test_every_discovery_endpoint_needs_sign_in(method, path):
+    app.dependency_overrides[get_service_rest] = lambda: FakeRest({"job_boards": [], "job_postings": []})
+    try:
+        async with await _client() as client:
+            response = await client.request(method, path, json={} if method == "POST" else None)
+        assert response.status_code == 401
+    finally:
+        app.dependency_overrides.clear()
+
+
+# Job feeds and cross-source de-duplication ----------------------------------------------------------------------------
+
+from src.app.discovery.adapters import (  # noqa: E402
+    ArbeitnowAdapter,
+    HimalayasAdapter,
+    JobicyAdapter,
+    RemoteOkAdapter,
+    RemotiveAdapter,
+)
+from src.app.discovery.search import dedupe  # noqa: E402
+
+
+async def test_remoteok_skips_the_legal_notice_and_takes_the_employer_from_each_posting():
+    payload = [{"legal": "API terms"}, {
+        "id": "1138229", "position": "Senior Data Engineer", "company": "Lemon.io", "location": "",
+        "description": "<p>Python and SQL. Email jobs@lemon.io</p>", "date": "2026-11-27T13:32:52+00:00",
+        "url": "https://remoteOK.com/remote-jobs/1138229", "apply_url": "https://remoteOK.com/remote-jobs/1138229",
+        "tags": ["python", "sql"],
+    }]
+    async with httpx.AsyncClient(transport=_transport(_json(payload))) as client:
+        postings = await RemoteOkAdapter().fetch(client, "all")
+    assert len(postings) == 1
+    assert postings[0].company_name == "Lemon.io" and postings[0].work_mode_hint == "remote"
+    assert "Tags: python, sql" in postings[0].description
+    assert not RemoteOkAdapter.complete_listing
+
+
+async def test_himalayas_follows_the_cursor_and_reads_open_anywhere_as_worldwide():
+    pages = {
+        None: {"jobs": [{"title": "Backend Engineer", "companyName": "Acme", "applicationLink": "https://himalayas.app/a",
+                         "guid": "a", "locationRestrictions": [], "pubDate": 1795893308, "expiryDate": 1801077307,
+                         "description": "<p>Go</p>"}], "nextCursor": "c2"},
+        "c2": {"jobs": [{"title": "Designer", "companyName": "Beta", "applicationLink": "https://himalayas.app/b",
+                         "guid": "b", "locationRestrictions": ["Pakistan", "India"], "pubDate": 1795893308}],
+               "nextCursor": None},
+    }
+
+    def handler(request):
+        return httpx.Response(200, json=pages[request.url.params.get("cursor")])
+
+    async with httpx.AsyncClient(transport=_transport(handler)) as client:
+        postings = await HimalayasAdapter().fetch(client, "all")
+    assert [p.title for p in postings] == ["Backend Engineer", "Designer"]
+    assert postings[0].location == "Anywhere" and postings[0].published_at.startswith("2026-11-")
+    assert postings[0].source_expires_at is not None
+    assert signals.detect_regions(postings[0].location, [], "", "remote") == ["worldwide"]
+    assert signals.detect_regions(postings[1].location, [], "", "remote") == ["pakistan", "india"]
+
+
+async def test_jobicy_remotive_and_arbeitnow_normalize():
+    jobicy = {"jobs": [{"id": 7, "url": "https://jobicy.com/jobs/7", "jobTitle": "QA", "companyName": "Kovo",
+                        "jobGeo": "Anywhere", "jobType": ["Full-Time"], "jobDescription": "<p>x</p>",
+                        "pubDate": "2026-11-28T15:11:31+00:00"}]}
+    remotive = {"jobs": [{"id": 9, "url": "https://remotive.com/remote-jobs/9", "title": "PM", "company_name": "Acme",
+                          "candidate_required_location": "Asia", "description": "<p>y</p>", "tags": ["saas"],
+                          "publication_date": "2026-11-25T11:26:35"}]}
+    arbeit = {"data": [{"slug": "dev-1", "url": "https://www.arbeitnow.com/jobs/dev-1", "title": "Dev",
+                        "company_name": "Luminovo GmbH", "remote": True, "location": "Berlin", "description": "z",
+                        "job_types": ["Full Time"], "created_at": 1795891219}], "links": {"next": None}}
+    for adapter, payload, company in [(JobicyAdapter(), jobicy, "Kovo"), (RemotiveAdapter(), remotive, "Acme"),
+                                      (ArbeitnowAdapter(), arbeit, "Luminovo GmbH")]:
+        async with httpx.AsyncClient(transport=_transport(_json(payload))) as client:
+            postings = await adapter.fetch(client, "all")
+        assert len(postings) == 1 and postings[0].company_name == company
+        assert postings[0].application_url == postings[0].canonical_url  # apply links send people to the source
+
+
+def test_dedupe_key_ignores_suffixes_remote_tags_and_location_tails():
+    a = signals.dedupe_key("Stripe, Inc.", "Senior Software Engineer (Remote)")
+    b = signals.dedupe_key("stripe", "Sr. Software Engineer - Remote, US")
+    assert a == b
+    assert signals.dedupe_key("Acme", "Software Engineer, Backend") != signals.dedupe_key("Acme", "Software Engineer, Frontend")
+
+
+def _copy(pid, board, provider, kind, key, emails=(), published="2026-11-20T00:00:00+00:00"):
+    return {"id": pid, "board_id": board, "dedupe_key": key, "canonical_url": f"https://{provider}.test/{pid}",
+            "published_at": published, "contact_emails": [{"email": e, "contact_type": "recruitment"} for e in emails],
+            "job_boards": {"provider": provider, "source_kind": kind}}
+
+
+def test_dedupe_merges_the_same_job_across_sources_and_prefers_the_company_board():
+    feed = _copy("1", "feed", "remoteok", "job_feed", "acme|backend engineer", emails=["jobs@acme.io"],
+                 published="2026-11-25T00:00:00+00:00")
+    board = _copy("2", "gh", "greenhouse", "company_board", "acme|backend engineer")
+    other = _copy("3", "gh", "greenhouse", "company_board", "acme|designer")
+    shown = dedupe([feed, board, other], UserContext())
+    assert [p["id"] for p in shown] == ["2", "3"]
+    assert shown[0]["also_listed_on"] == [{"provider": "remoteok", "url": "https://remoteok.test/1"}]
+    assert [c["email"] for c in shown[0]["contact_emails"]] == ["jobs@acme.io"]  # the feed's address is kept
+
+
+def test_dedupe_never_merges_two_postings_on_the_same_board():
+    first = _copy("1", "gh", "greenhouse", "company_board", "acme|engineer")
+    second = _copy("2", "gh", "greenhouse", "company_board", "acme|engineer")
+    assert len(dedupe([first, second], UserContext())) == 2
+
+
+def test_dedupe_shows_the_copy_the_user_already_applied_to():
+    feed = _copy("1", "feed", "remoteok", "job_feed", "acme|engineer")
+    board = _copy("2", "gh", "greenhouse", "company_board", "acme|engineer")
+    ctx = UserContext(states={"1": {"applied_at": "2026-11-21T00:00:00+00:00"}})
+    assert [p["id"] for p in dedupe([feed, board], ctx)] == ["1"]
+
+
+def _feed_board():
+    return {"id": "f1", "provider": "remoteok", "board_key": "all", "company_name": "Remote OK",
+            "verification_status": "verified", "is_enabled": True}
+
+
+async def test_a_feed_never_expires_a_posting_just_because_it_left_the_newest_window():
+    rest = FakeRest({"job_boards": [_feed_board()], "job_postings": []})
+    job = {"id": "1", "position": "Engineer", "company": "Acme", "url": "https://remoteok.com/remote-jobs/1",
+           "description": "x"}
+    await ingest.refresh_board(rest, _feed_board(), httpx.AsyncClient(transport=_transport(_json([{}, job]))))
+    assert rest.tables["job_postings"][0]["company_name"] == "Acme"
+    result = await ingest.refresh_board(rest, _feed_board(), httpx.AsyncClient(transport=_transport(_json([{}]))))
+    assert result.ok and result.expired == 0
+    assert rest.tables["job_postings"][0]["listing_status"] == "active"
+    # Not seen for over 30 days: now it expires.
+    rest.tables["job_postings"][0]["last_seen_at"] = "2026-01-01T00:00:00+00:00"
+    result = await ingest.refresh_board(rest, _feed_board(), httpx.AsyncClient(transport=_transport(_json([{}]))))
+    assert result.expired == 1
+
+
+
+# Dead jobs ------------------------------------------------------------------------------------------------------------
+
+from src.app.discovery import liveness  # noqa: E402
+
+
+@pytest.mark.parametrize("text, reason", [
+    ("We are no longer accepting applications for this role.", "listing_says_closed"),
+    ("This position has been filled. Thanks!", "listing_says_closed"),
+    ("Application deadline: 2026-10-01. Send your CV.", "deadline_passed"),
+    ("Apply by 15 October 2026.", "deadline_passed"),
+    ("Closing date: November 1, 2026", "deadline_passed"),
+    ("Apply by 2027-01-15.", None),
+    ("We build great tools. Apply now.", None),
+])
+def test_listing_text_closures(text, reason):
+    assert liveness.closed_reason_in_text("Engineer", text, NOW) == reason
+
+
+def _page(handler):
+    return httpx.AsyncClient(transport=_transport(handler))
+
+
+async def test_check_url_reads_the_evidence():
+    async with _page(lambda r: httpx.Response(404)) as c:
+        assert (await liveness.check_url(c, "https://x.test/jobs/1")).reason == "page_404"
+    async with _page(lambda r: httpx.Response(200, text="<h1>Sorry, this job has expired</h1>")) as c:
+        assert (await liveness.check_url(c, "https://x.test/jobs/1")).state == "dead"
+    async with _page(lambda r: httpx.Response(200, text="<h1>Backend Engineer</h1><button>Apply</button>")) as c:
+        assert (await liveness.check_url(c, "https://x.test/jobs/1")).state == "alive"
+    for code in (403, 429, 500):  # walls and hiccups are never proof
+        async with _page(lambda r, code=code: httpx.Response(code)) as c:
+            assert (await liveness.check_url(c, "https://x.test/jobs/1")).state == "unknown"
+
+    def redirect(request):
+        if request.url.path == "/jobs/1":
+            return httpx.Response(302, headers={"Location": "https://x.test/careers"})
+        return httpx.Response(200, text="All open roles")
+
+    async with _page(redirect) as c:
+        assert (await liveness.check_url(c, "https://x.test/jobs/1")).reason == "redirected_to_listing_index"
+
+
+async def test_a_closed_listing_is_stored_expired_with_its_reason():
+    rest = FakeRest({"job_boards": [_board()], "job_postings": []})
+    payload = {"jobs": [{"id": 1, "title": "Role", "absolute_url": "https://boards.greenhouse.io/acme/jobs/1",
+                         "location": {"name": "Remote"}, "content": "This position has been filled."}]}
+    await ingest.refresh_board(rest, _board(), httpx.AsyncClient(transport=_transport(_json(payload))))
+    row = rest.tables["job_postings"][0]
+    assert (row["listing_status"], row["expired_reason"]) == ("expired", "listing_says_closed")
+
+
+async def test_feed_postings_older_than_60_days_are_closed():
+    rest = FakeRest({"job_boards": [_feed_board()], "job_postings": []})
+    old = {"id": "1", "position": "Engineer", "company": "Acme", "url": "https://remoteok.com/remote-jobs/1",
+           "description": "x", "date": "2026-01-01T00:00:00+00:00"}
+    await ingest.refresh_board(rest, _feed_board(), httpx.AsyncClient(transport=_transport(_json([{}, old]))))
+    assert rest.tables["job_postings"][0]["expired_reason"] == "older_than_60_days"
+
+
+async def test_apply_refuses_a_dead_job_and_closes_it(api, monkeypatch):
+    from src.app.api.routes import job_discovery as routes
+    from src.app.discovery.liveness import Liveness
+
+    async def dead(client, url):
+        return Liveness("dead", "page_404")
+
+    monkeypatch.setattr(routes.liveness, "check_url", dead)
+    _, service = api
+    posting = service.tables["job_postings"][0]
+    async with await _client() as client:
+        response = await client.post(f"/api/v1/jobs/discovery/postings/{posting['id']}/apply")
+    assert response.status_code == 410
+    assert service.tables["job_postings"][0]["listing_status"] == "expired"
+
+
+def test_filters_become_database_conditions():
+    from src.app.api.routes.job_discovery import _db_filters
+
+    params = _db_filters(SearchCriteria(work_modes=["remote"], regions=["pakistan"], include_unknown_region=True,
+                                        visa_preference="no_authorization_required", has_email=True,
+                                        query="react (senior)", include=["python", "go"], include_mode="any"))
+    assert params["work_mode"] == "in.(remote)"
+    assert params["visa_status"] == "not.in.(authorization_required,no_sponsorship)"
+    assert params["contact_emails"] == "neq.[]"
+    assert "regions.ov.{asia,pakistan,worldwide}" in params["and"] and "regions.eq.{}" in params["and"]
+    assert "title.ilike.*senior*" in params["and"]  # parentheses from the user are stripped, not injected
+    assert "or(title.ilike.*python*,description.ilike.*python*,title.ilike.*go*,description.ilike.*go*)" in params["and"]
+    assert _db_filters(SearchCriteria()) == {}
+
+
+async def test_long_feed_values_are_clamped_instead_of_failing_the_board():
+    rest = FakeRest({"job_boards": [_feed_board()], "job_postings": []})
+    job = {"id": "1", "position": "Engineer\x00", "company": "Acme",
+           "url": "https://remoteok.com/remote-jobs/1", "description": "x", "location": "Pakistan, " * 80}
+    result = await ingest.refresh_board(rest, _feed_board(), httpx.AsyncClient(transport=_transport(_json([{}, job]))))
+    row = rest.tables["job_postings"][0]
+    assert result.ok and len(row["location"]) <= 300 and "\x00" not in row["title"]
+
+
+@pytest.fixture(autouse=True)
+def _fresh_rows_cache():
+    from src.app.api.routes import job_discovery as routes
+    routes._ROWS_CACHE.clear()
+    yield
+    routes._ROWS_CACHE.clear()
+
+
+def test_snippet_cuts_at_a_word_boundary():
+    assert ingest.snippet("word " * 200).endswith("…")
+    assert len(ingest.snippet("word " * 200)) <= 401
+    assert ingest.snippet("  short   text ") == "short text"
+    assert ingest.snippet("") is None
+
+
+async def test_refresh_replaces_a_run_whose_server_stopped(api, monkeypatch):
+    from src.app.api.routes import job_discovery as routes
+
+    user_rest, _ = api
+    old = (datetime.now(timezone.utc) - timedelta(minutes=10)).isoformat()
+    user_rest.tables["job_discovery_runs"].append({"id": "stuck", "status": "running", "started_at": old,
+                                                   "summary": {"heartbeat_at": old}})
+    started = []
+    monkeypatch.setattr(routes, "_run_refresh", lambda *args: started.append(args))
+    async with await _client() as client:
+        response = await client.post("/api/v1/jobs/discovery/refresh", json={})
+    assert response.status_code == 202 and response.json()["id"] != "stuck"
+    stuck = next(r for r in user_rest.tables["job_discovery_runs"] if r["id"] == "stuck")
+    assert stuck["status"] == "failed" and stuck["summary"]["failure"] == "interrupted"
+
+
+async def test_refresh_reuses_a_live_run(api):
+    user_rest, _ = api
+    now = datetime.now(timezone.utc).isoformat()
+    user_rest.tables["job_discovery_runs"].append({"id": "11111111-2222-3333-4444-555555555555", "status": "running",
+                                                   "started_at": now, "summary": {"heartbeat_at": now}})
+    async with await _client() as client:
+        response = await client.post("/api/v1/jobs/discovery/refresh", json={})
+    assert response.json()["id"] == "11111111-2222-3333-4444-555555555555"
