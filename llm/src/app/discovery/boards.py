@@ -72,4 +72,8 @@ def board_listing_url(provider: str, board_key: str) -> str:
         return f"https://jobs.lever.co/{board_key}"
     if provider == "ashby":
         return f"https://jobs.ashbyhq.com/{board_key}"
+    feeds = {"remoteok": "https://remoteok.com", "remotive": "https://remotive.com", "himalayas": "https://himalayas.app/jobs",
+             "jobicy": "https://jobicy.com", "arbeitnow": "https://www.arbeitnow.com"}
+    if provider in feeds:
+        return feeds[provider]
     raise BoardUrlError("Unsupported provider.")

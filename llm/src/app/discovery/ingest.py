@@ -16,8 +16,15 @@ from typing import Any, Dict, List, Optional
 import httpx
 
 from src.app.db.rest import SupabaseRest
-from src.app.discovery import signals
+from src.app.discovery import liveness, signals
 from src.app.discovery.adapters import AdapterError, Posting, adapter_for
+from src.app.discovery.matching import stack_terms_in
+
+STALE_FEED_AFTER = timedelta(days=30)
+# Feed postings this old are almost always filled; boards that keep a role open list it again and it reappears.
+MAX_FEED_AGE = timedelta(days=60)
+LIVENESS_SWEEP = 80
+STORED_DESCRIPTION_CHARS = 20_000
 
 logger = logging.getLogger("JobDiscovery")
 
@@ -63,33 +70,70 @@ def content_hash(posting: Posting) -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
+def snippet(description: str, limit: int = 400) -> Optional[str]:
+    """The opening of the description for a result card, cut at a word boundary."""
+    text = " ".join((description or "").split())
+    if len(text) <= limit:
+        return text or None
+    return f"{text[:limit].rsplit(' ', 1)[0]}…"
+
+
 def posting_row(board: Dict[str, Any], posting: Posting, now: datetime, first_seen: Optional[str]) -> Dict[str, Any]:
     """Columns for job_postings, with every derived signal computed from explicit text."""
     work_mode = signals.resolve_work_mode(posting.work_mode_hint, posting.location, posting.title, posting.description)
     regions = signals.detect_regions(posting.location, posting.extra_locations, posting.description, work_mode)
+    company = posting.company_name or board["company_name"]
+    closed = liveness.closed_reason_in_text(posting.title, posting.description, now)
     return {
         "board_id": board["id"],
         "external_id": posting.external_id,
         "canonical_url": posting.canonical_url,
         "application_url": posting.application_url,
         "title": posting.title,
-        "company_name": board["company_name"],
+        "company_name": company,
+        "dedupe_key": signals.dedupe_key(company, posting.title),
+        "source_expires_at": posting.source_expires_at,
         "location": posting.location,
         "work_mode": work_mode,
         "regions": regions,
         "visa_status": signals.detect_visa_status(posting.description),
         "employment_type": posting.employment_type,
         "department": posting.department,
-        "description": posting.description,
+        "description": posting.description[:STORED_DESCRIPTION_CHARS],
+        "stack_terms": sorted(stack_terms_in(f"{posting.title}\n{posting.description}")),
+        "description_snippet": snippet(posting.description),
         "contact_emails": signals.listed_contacts(posting.description),
         "published_at": posting.published_at,
         "source_updated_at": posting.source_updated_at,
         "content_hash": content_hash(posting),
-        "listing_status": "active",
+        "listing_status": "expired" if closed else "active",
+        "expired_reason": closed,
         "first_seen_at": first_seen or _iso(now),
         "last_seen_at": _iso(now),
         "last_verified_at": _iso(now),
     }
+
+
+def _fit(value: Optional[str], limit: int) -> Optional[str]:
+    """Clamp text to its column limit and drop NUL bytes, which Postgres text cannot store."""
+    if value is None:
+        return None
+    value = value.replace("\x00", "")
+    return value[:limit] if len(value) > limit else value
+
+
+def _clamp(posting: Posting) -> Posting:
+    """Every field within the job_postings column limits, so one long value never fails a whole board."""
+    posting.external_id = _fit(posting.external_id, 200) or ""
+    posting.title = _fit(posting.title, 300) or "Untitled role"
+    posting.location = _fit(posting.location, 300)
+    posting.employment_type = _fit(posting.employment_type, 100)
+    posting.department = _fit(posting.department, 200)
+    posting.company_name = _fit(posting.company_name, 300)
+    posting.description = _fit(posting.description, STORED_DESCRIPTION_CHARS) or ""
+    if posting.application_url and len(posting.application_url) > 2000:
+        posting.application_url = None
+    return posting
 
 
 def _valid(posting: Posting) -> bool:
@@ -104,8 +148,10 @@ async def refresh_board(rest: SupabaseRest, board: Dict[str, Any], client: httpx
     """Fetch one board and store the result. `rest` must be the service credential (shared tables)."""
     now = _now()
     result = BoardRefreshResult(board_id=board["id"], ok=False)
+    adapter = None
     try:
-        postings = await adapter_for(board["provider"]).fetch(client, board["board_key"])
+        adapter = adapter_for(board["provider"])
+        postings = await adapter.fetch(client, board["board_key"])
     except AdapterError as e:
         result.error_code, result.error_message = e.code, e.message
         status = "failing" if board.get("verification_status") == "verified" else board.get("verification_status")
@@ -121,7 +167,8 @@ async def refresh_board(rest: SupabaseRest, board: Dict[str, Any], client: httpx
     seen_ids: set = set()
     unique: List[Posting] = []
     for posting in postings:
-        if not _valid(posting):
+        posting = _clamp(posting)
+        if not _valid(posting) or len(posting.canonical_url) > 2000:
             continue
         if posting.external_id in seen_ids:
             result.duplicates_skipped += 1
@@ -132,7 +179,7 @@ async def refresh_board(rest: SupabaseRest, board: Dict[str, Any], client: httpx
 
     existing_rows = await rest.select("job_postings", {
         "board_id": f"eq.{board['id']}",
-        "select": "id,external_id,content_hash,listing_status,first_seen_at",
+        "select": "id,external_id,content_hash,listing_status,first_seen_at,last_seen_at,source_expires_at",
     })
     existing = {row["external_id"]: row for row in existing_rows}
 
@@ -145,24 +192,42 @@ async def refresh_board(rest: SupabaseRest, board: Dict[str, Any], client: httpx
                 result.updated += 1
         else:
             result.created += 1
+        if (not adapter.complete_listing and row["listing_status"] == "active"
+                and (row.get("published_at") or "9999") < _iso(now - MAX_FEED_AGE)):
+            row["listing_status"], row["expired_reason"] = "expired", "older_than_60_days"
         rows.append(row)
 
     for start in range(0, len(rows), UPSERT_CHUNK):
         await rest.upsert("job_postings", rows[start:start + UPSERT_CHUNK], on_conflict="board_id,external_id")
 
-    # A successful response is authoritative for this board: postings it no longer lists are expired.
-    # Expiry is a state, not a delete, so saved jobs and outreach history keep pointing at the posting.
+    # A complete board response is authoritative: postings it no longer lists are expired. A job feed only returns
+    # its newest window, so there a posting expires when the feed's own expiry date passes or it has not been seen
+    # for 30 days. Expiry is a state, not a delete, so saved jobs and outreach history keep pointing at the posting.
     fetched_ids = {p.external_id for p in unique}
-    gone = [row["external_id"] for row in existing_rows
-            if row["listing_status"] == "active" and row["external_id"] not in fetched_ids]
-    for start in range(0, len(gone), UPSERT_CHUNK):
-        chunk = gone[start:start + UPSERT_CHUNK]
-        quoted = ",".join('"' + value.replace('"', '\\"') + '"' for value in chunk)
-        await rest.update("job_postings", {
-            "board_id": f"eq.{board['id']}",
-            "external_id": f"in.({quoted})",
-        }, {"listing_status": "expired", "last_verified_at": _iso(now)})
-    result.expired = len(gone)
+    gone: Dict[str, List[str]] = {}
+    if adapter.complete_listing:
+        for row in existing_rows:
+            if row["listing_status"] == "active" and row["external_id"] not in fetched_ids:
+                gone.setdefault("removed_from_board", []).append(row["external_id"])
+    else:
+        stale_before = _iso(now - STALE_FEED_AFTER)
+        for row in existing_rows:
+            if row["listing_status"] != "active" or row["external_id"] in fetched_ids:
+                continue
+            if (row.get("source_expires_at") or "9999") < _iso(now):
+                gone.setdefault("feed_expiry", []).append(row["external_id"])
+            elif (row.get("last_seen_at") or "") < stale_before:
+                gone.setdefault("not_seen_30_days", []).append(row["external_id"])
+    for reason, ids in gone.items():
+        for start in range(0, len(ids), UPSERT_CHUNK):
+            chunk = ids[start:start + UPSERT_CHUNK]
+            quoted = ",".join('"' + value.replace('"', '\\"') + '"' for value in chunk)
+            await rest.update("job_postings", {
+                "board_id": f"eq.{board['id']}",
+                "external_id": f"in.({quoted})",
+            }, {"listing_status": "expired", "expired_reason": reason, "last_verified_at": _iso(now)})
+    result.expired = sum(len(ids) for ids in gone.values()) + sum(
+        1 for row in rows if row["listing_status"] == "expired")
 
     await _record_board_state(rest, board, {
         "verification_status": "verified",
@@ -186,3 +251,35 @@ async def due_boards(rest: SupabaseRest, limit: int) -> List[Dict[str, Any]]:
         "limit": str(limit),
     })
 
+
+
+async def sweep_liveness(rest: SupabaseRest, client: httpx.AsyncClient, limit: int = LIVENESS_SWEEP,
+                         concurrency: int = 6) -> Dict[str, int]:
+    """Open the least recently verified feed postings and close the ones whose page is gone or says closed.
+    Company boards need no sweep: their full listing already tells which roles closed."""
+    import asyncio
+
+    rows = await rest.select("job_postings", {
+        "select": "id,canonical_url,application_url,job_boards!inner(source_kind)",
+        "job_boards.source_kind": "eq.job_feed", "listing_status": "eq.active",
+        "order": "last_verified_at.asc", "limit": str(limit),
+    })
+    counts = {"checked": 0, "closed": 0, "unknown": 0}
+    gate = asyncio.Semaphore(concurrency)
+
+    async def one(row: Dict[str, Any]) -> None:
+        async with gate:
+            verdict = await liveness.check_url(client, row.get("application_url") or row["canonical_url"])
+        counts["checked"] += 1
+        now = _iso(_now())
+        if verdict.state == "dead":
+            counts["closed"] += 1
+            await rest.update("job_postings", {"id": f"eq.{row['id']}"},
+                              {"listing_status": "expired", "expired_reason": verdict.reason, "last_verified_at": now})
+        elif verdict.state == "alive":
+            await rest.update("job_postings", {"id": f"eq.{row['id']}"}, {"last_verified_at": now})
+        else:
+            counts["unknown"] += 1
+
+    await asyncio.gather(*(one(r) for r in rows))
+    return counts

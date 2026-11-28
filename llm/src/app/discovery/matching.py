@@ -8,7 +8,7 @@ preferred skill lowers the rank without excluding the posting.
 
 import re
 from dataclasses import dataclass, field
-from typing import Iterable, List, Set
+from typing import Iterable, List, Optional, Set
 
 # Canonical stack terms. Postings and profiles are both reduced to these before comparison.
 TECH_TERMS = [
@@ -75,9 +75,10 @@ class FitScore:
 
 
 def score_posting(title: str, description: str, profile: Set[str], target_roles: Iterable[str],
-                  include_keywords: Iterable[str] = ()) -> FitScore:
-    """0-100. 60 points: stack overlap. 25 points: title against target roles. 15 points: include keywords."""
-    posting_terms = stack_terms_in(f"{title}\n{description}")
+                  include_keywords: Iterable[str] = (), terms: Optional[Iterable[str]] = None) -> FitScore:
+    """0-100. 60 points: stack overlap. 25 points: title against target roles. 15 points: include keywords.
+    `terms` are the posting's stack terms computed when it was stored; without them they are read from the text."""
+    posting_terms = set(terms) if terms is not None else stack_terms_in(f"{title}\n{description}")
     matched = sorted(posting_terms & profile)
     missing = sorted(posting_terms - profile)
 

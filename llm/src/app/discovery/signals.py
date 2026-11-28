@@ -13,23 +13,44 @@ REGIONS = ("worldwide", "asia", "pakistan", "india", "europe", "north_america", 
            "middle_east")
 VISA_STATUSES = ("sponsorship_offered", "no_sponsorship", "authorization_required", "unknown")
 
+def _words(*names: str) -> re.Pattern:
+    return re.compile(r"\b(" + "|".join(names) + r")\b", re.I)
+
+
+# Region -> place names that mean "open to people there". Countries and big job cities, checked against live feeds.
 _REGION_PATTERNS: Dict[str, re.Pattern] = {
-    "worldwide": re.compile(r"\b(worldwide|anywhere|global(ly)?|work from anywhere|any country|all countries|"
-                            r"international)\b", re.I),
-    "asia": re.compile(r"\b(asia|apac|asia[- ]pacific|south[- ]?east asia|south asia|east asia|central asia)\b", re.I),
-    "pakistan": re.compile(r"\b(pakistan|karachi|lahore|islamabad|rawalpindi|faisalabad)\b", re.I),
-    "india": re.compile(r"\b(india|bengaluru|bangalore|hyderabad|pune|mumbai|delhi|chennai|noida|gurgaon|gurugram)\b", re.I),
-    "europe": re.compile(r"\b(europe|eu|eea|emea|uk|united kingdom|england|scotland|germany|france|spain|netherlands|"
-                         r"ireland|poland|portugal|italy|sweden|berlin|london|paris|amsterdam|dublin)\b", re.I),
-    "north_america": re.compile(r"\b(north america|united states|usa?|u\.s\.a?\.?|canada|mexico|new york|california|"
-                                r"texas|nyc|san francisco|toronto|vancouver|seattle|austin)\b", re.I),
-    "latam": re.compile(r"\b(latin america|latam|brazil|argentina|colombia|chile|peru)\b", re.I),
-    "africa": re.compile(r"\b(africa|nigeria|kenya|south africa|egypt|ghana)\b", re.I),
-    "oceania": re.compile(r"\b(australia|new zealand|oceania|anz)\b", re.I),
-    "middle_east": re.compile(r"\b(middle east|uae|dubai|saudi|qatar|israel)\b", re.I),
+    "worldwide": _words("worldwide", "anywhere", "global(?:ly)?", "work from anywhere", "any country", "all countries",
+                        "international"),
+    "asia": _words("asia", "apac", "asia[- ]pacific", r"south[- ]?east asia", "south asia", "east asia", "central asia",
+                   "philippines", "china", "taiwan", "japan", "singapore", "malaysia", "hong kong", "indonesia",
+                   "vietnam", "thailand", "korea", "bangladesh", "sri lanka", "nepal", "taipei", "beijing", "shanghai",
+                   "shenzhen", "tokyo", "seoul", "manila", "jakarta", "kuala lumpur", "bangkok"),
+    "pakistan": _words("pakistan", "karachi", "lahore", "islamabad", "rawalpindi", "faisalabad"),
+    "india": _words("india", "bengaluru", "bangalore", "hyderabad", "pune", "mumbai", "delhi", "chennai", "noida",
+                    "gurgaon", "gurugram"),
+    "europe": _words("europe", "european", "eu", "eea", "emea", "uk", "united kingdom", "england", "scotland", "wales",
+                     "germany", "france", "spain", "netherlands", "ireland", "poland", "portugal", "italy", "sweden",
+                     "greece", "albania", "belgium", "switzerland", "austria", "denmark", "romania", "bulgaria",
+                     "finland", "norway", "czech(?:ia| republic)?", "hungary", "croatia", "serbia", "ukraine",
+                     "estonia", "latvia", "lithuania", "slovakia", "slovenia", "luxembourg", "berlin", "london",
+                     "paris", "amsterdam", "dublin", "munich", "stuttgart", "cologne", "hamburg", "frankfurt",
+                     "vienna", "z(?:u|ü)rich", "lausanne", "geneva", "madrid", "barcelona", "lisbon", "milan", "rome",
+                     "prague", "warsaw", "copenhagen", "stockholm", "oslo", "helsinki", "brussels"),
+    "north_america": _words("north america", "americas", "united states", "usa?", r"u\.s\.(?:a\.)?", "canada",
+                            "mexico", "new york", "california", "texas", "nyc", "san francisco", "toronto",
+                            "vancouver", "seattle", "austin", "boston", "chicago", "denver", "montreal"),
+    "latam": _words("latin america", "latam", "americas", "south america", "central america", "brazil", "argentina",
+                    "colombia", "chile", "peru", "guatemala", "panama", "costa rica", "uruguay", "ecuador",
+                    "venezuela", "bolivia", "paraguay", "dominican republic", "sao paulo", "buenos aires", "bogota"),
+    "africa": _words("africa", "emea", "nigeria", "kenya", "south africa", "egypt", "ghana", "morocco", "tunisia",
+                     "ethiopia", "uganda", "rwanda", "tanzania", "lagos", "nairobi", "cape town"),
+    "oceania": _words("australia", "new zealand", "oceania", "anz", "sydney", "melbourne", "auckland"),
+    "middle_east": _words("middle east", "emea", "mena", "uae", "dubai", "abu dhabi", "saudi(?: arabia)?", "qatar",
+                          "israel", "jordan", "lebanon", "bahrain", "oman", "kuwait", "turkey", "istanbul"),
 }
 
-_REMOTE = re.compile(r"\b(remote|work from home|wfh|anywhere)\b", re.I)
+# "Home based" is how some boards (Canonical, for one) say remote.
+_REMOTE = _words("remote", "work from home", "wfh", "anywhere", "home[- ]based", "distributed")
 _HYBRID = re.compile(r"\bhybrid\b", re.I)
 _REMOTE_STRONG = re.compile(r"\b(fully remote|100% remote|remote[- ]first|remote position|remote role|"
                             r"this is a remote|remote[- ]friendly)\b", re.I)
@@ -145,6 +166,24 @@ def listed_contacts(description: str) -> List[Dict[str, str]]:
         })
     # Recruitment routes first, as the spec's priority order requires.
     return sorted(seen.values(), key=lambda c: (c["contact_type"] != "recruitment", c["email"]))
+
+
+_COMPANY_SUFFIXES = re.compile(
+    r"\b(inc|llc|ltd|limited|gmbh|corp|corporation|co|company|plc|sa|ag|bv|pvt|pte|technologies|labs|the)\b", re.I)
+# "(Remote)", "Remote" and a tail after " - " or " | " ("- Remote, US", "| Berlin") are not part of the role.
+# A comma is kept: "Software Engineer, Backend" and "Software Engineer, Frontend" are different roles.
+_TITLE_NOISE = re.compile(r"\([^)]*\)|\b(100% remote|remote|hybrid)\b|\s[-|]\s.*$", re.I)
+
+
+def dedupe_key(company: Optional[str], title: str) -> str:
+    """Same company + same role title, ignoring legal suffixes, punctuation, "Remote" and location tails."""
+    name = _COMPANY_SUFFIXES.sub(" ", (company or "").lower())
+    name = re.sub(r"[^a-z0-9]+", "", name)
+    role = _TITLE_NOISE.sub(" ", title.lower())
+    role = re.sub(r"[^a-z0-9+#]+", " ", role)
+    role = re.sub(r"\bsr\b", "senior", role)
+    role = re.sub(r"\bjr\b", "junior", role)
+    return f"{name}|{' '.join(role.split())}"[:400]
 
 
 def region_matches(posting_regions: List[str], wanted: str) -> bool:
