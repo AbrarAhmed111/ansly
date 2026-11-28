@@ -49,7 +49,8 @@ router = APIRouter(prefix="/job-outreach", tags=["Job Outreach"])
 
 MAX_JOB_TEXT_CHARS = 20000
 STALE_SENDING = timedelta(minutes=5)
-EMAILS = re.compile(r"[A-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Z0-9](?:[A-Z0-9-]{0,61}[A-Z0-9])?"
+# No "*": markdown bold (**address**) must not become part of the address.
+EMAILS = re.compile(r"[A-Z0-9.!#$%&'+/=?^_`{|}~-]+@[A-Z0-9](?:[A-Z0-9-]{0,61}[A-Z0-9])?"
                     r"(?:\.[A-Z0-9](?:[A-Z0-9-]{0,61}[A-Z0-9])?)+", re.IGNORECASE)
 SUBJECT_PATTERNS = (
     re.compile(r"""(?im)^\s*(?:email\s+)?subject(?:\s+line)?\s*[:\-]\s*(.+?)\s*$"""),
@@ -164,6 +165,17 @@ def _personalize_subject(subject: str, profile_data: Dict[str, Any]) -> str:
     return result
 
 
+APPLY_CUE = re.compile(r"(?i)\b(?:send|apply|application|applications|email|e-mail|mail|cv|resume|submit)\b")
+
+
+def _has_apply_cue(post_text: str, address: str) -> bool:
+    """True when the words just before the address tell the reader to apply or send to it."""
+    index = post_text.casefold().find(address.casefold())
+    if index < 0:
+        return False
+    return bool(APPLY_CUE.search(post_text[max(0, index - 160):index]))
+
+
 def parse_application_details(data: Dict[str, Any], post_text: str) -> Dict[str, Any]:
     """Validate extracted addresses and quoted evidence against the pasted text."""
     email_lookup = {m.group(0).casefold(): m.group(0) for m in EMAILS.finditer(post_text) if valid_email(m.group(0))}
@@ -202,12 +214,24 @@ def parse_application_details(data: Dict[str, Any], post_text: str) -> Dict[str,
         selected = recipient
     else:
         recipient_ambiguous = bool(data.get("recipient_ambiguous"))
-        recipient_confident = (
-            bool(data.get("recipient_confident")) and selected in requested and len(requested) == 1
-            and not recipient_ambiguous and _contains_exact(post_text, recipient_evidence)
+        single = requested[0] if len(requested) == 1 else None
+        model_confident = (
+            bool(data.get("recipient_confident")) and selected in requested
+            and _contains_exact(post_text, recipient_evidence)
             and selected.casefold() in recipient_evidence.casefold()
         )
-        recipient = selected if method == "email" and recipient_confident else None
+        # The model's quote is often not verbatim (markdown, line breaks). A single address the ad
+        # introduces with an application cue ("Send your CV to:") is accepted without it, unless the
+        # model picked a different address.
+        picked = str(data.get("selected_application_email") or "").strip().casefold()
+        picked_other = bool(picked) and single is not None and picked != single.casefold()
+        recipient_confident = (
+            single is not None and not recipient_ambiguous and not picked_other
+            and (model_confident or _has_apply_cue(post_text, single))
+        )
+        if recipient_confident:
+            selected = single
+        recipient = single if method == "email" and recipient_confident else None
 
     subject_lines = []
     for pattern in SUBJECT_PATTERNS:

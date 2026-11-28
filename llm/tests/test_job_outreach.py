@@ -152,6 +152,30 @@ def test_recipient_and_subject_extraction_must_match_the_advertisement():
     assert routes.parse_application_details(invented, POST)["recipient_email"] is None
 
 
+def test_single_email_after_apply_cue_is_accepted_even_when_model_quote_is_not_verbatim():
+    text = (
+        "**WE'RE HIRING | AI SOFTWARE DEVELOPER**\n\n"
+        "**📩 Ready to Apply?**\n\n"
+        "Send your updated CV to:\n\n"
+        "**aliahmavdb@gmail.com**\n\n"
+        "**Subject:** Application – AI Software Developer / AI Engineer\n"
+    )
+    parsed = routes.parse_application_details(
+        {
+            **APPLICATION,
+            "application_method": "email",
+            "application_method_evidence": "Send your updated CV to",
+            "application_emails": ["aliahmavdb@gmail.com"],
+            "selected_application_email": None,
+            "recipient_confident": False,
+            "recipient_evidence": "Send your updated CV to: aliahmavdb@gmail.com",
+        },
+        text,
+    )
+    assert parsed["recipient_email"] == "aliahmavdb@gmail.com"
+    assert parsed["recipient_confident"] is True
+
+
 def test_multiple_primary_recipients_and_explicit_cc_are_separated():
     text = (
         "Send your resume to mzainab@hussainindustriesgroup.com, "

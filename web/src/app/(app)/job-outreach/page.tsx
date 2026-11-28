@@ -52,9 +52,6 @@ const STEPS = [
   'Sending email',
 ]
 
-/** Added to the first email when the candidate ticks the salary option. */
-const SALARY_READY_LINE = 'Mention that I am ready to work at your required salary.'
-
 /** Quick requests for a rewrite; each adds a line to the notes. */
 const REWRITE_HINTS = ['Make it shorter', 'More formal', 'Warmer and more personal', 'Lead with my most relevant project']
 
@@ -85,7 +82,6 @@ export default function JobOutreachPage() {
   const [rewriteOpen, setRewriteOpen] = useState(false)
   const [rewriteNotes, setRewriteNotes] = useState('')
   const [instructions, setInstructions] = useState('')
-  const [salaryReady, setSalaryReady] = useState(false)
   const requestKey = useRef<{ text: string; mode: Mode; id: string } | null>(null)
   const progressRef = useRef<HTMLDivElement>(null)
   const [restored, setRestored] = useState(false)
@@ -167,9 +163,9 @@ export default function JobOutreachPage() {
     clearJobOutreachDraft()
   }
 
-  /** The candidate's own instructions for the first email, plus the salary line when ticked. */
+  /** The candidate's own instructions for the first email. */
   function firstEmailNotes() {
-    return [instructions.trim(), salaryReady ? SALARY_READY_LINE : ''].filter(Boolean).join('\n')
+    return instructions.trim()
   }
 
   async function run(mode: Mode, text = jobText.trim()) {
@@ -391,16 +387,6 @@ export default function JobOutreachPage() {
               placeholder="Anything the email should include or avoid."
             />
           </Field>
-          <label className="flex items-center gap-2 text-body-sm text-fg">
-            <input
-              type="checkbox"
-              checked={salaryReady}
-              disabled={active}
-              onChange={(event) => setSalaryReady(event.target.checked)}
-              className="h-4 w-4 accent-accent"
-            />
-            Mention that I am ready to work at your required salary
-          </label>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-4">
               <span className="text-caption text-subtle">{jobText.length.toLocaleString()} / 20,000</span>
