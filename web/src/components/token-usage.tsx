@@ -1,6 +1,6 @@
 'use client'
 
-import { CalendarDays, FilePen, Gauge, Mail, Shapes, Sparkles, type LucideIcon } from 'lucide-react'
+import { Bot, CalendarDays, FilePen, Gauge, Mail, Shapes, Sparkles, type LucideIcon } from 'lucide-react'
 import { useMemo } from 'react'
 import { Card, CardHeader } from '@/components/ui'
 import {
@@ -16,6 +16,7 @@ const FEATURES: { feature: TokenFeature; label: string; icon: LucideIcon; hint: 
   { feature: 'answers', label: 'Answers & forms', icon: Sparkles, hint: 'Generating, filling and rewriting answers', color: 'bg-accent' },
   { feature: 'tailoring', label: 'Resume tailoring', icon: FilePen, hint: 'Tailored resumes and job analysis', color: 'bg-orchid-400' },
   { feature: 'emails', label: 'Email generation', icon: Mail, hint: 'Leads: role detection, matching and emails', color: 'bg-magenta-400' },
+  { feature: 'agent', label: 'Apply Agent', icon: Bot, hint: 'Filling and submitting applications for you', color: 'bg-success' },
   { feature: 'other', label: 'Other', icon: Shapes, hint: 'Everything else that used AI', color: 'bg-subtle' },
 ]
 

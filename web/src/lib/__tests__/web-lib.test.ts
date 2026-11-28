@@ -273,6 +273,7 @@ describe('tokensByFeature', () => {
     expect(tokenFeature('tailoring_completed')).toBe('tailoring')
     expect(tokenFeature('job_analyzed')).toBe('tailoring')
     expect(tokenFeature('lead_email')).toBe('emails')
+    expect(tokenFeature('apply_agent')).toBe('agent')
     expect(tokenFeature('something_new')).toBe('other')
   })
 
@@ -291,6 +292,7 @@ describe('tokensByFeature', () => {
       answers: { today: 100, total: 150 },
       tailoring: { today: 400, total: 400 },
       emails: { today: 0, total: 30 },
+      agent: { today: 0, total: 0 },
       other: { today: 0, total: 0 },
     })
   })

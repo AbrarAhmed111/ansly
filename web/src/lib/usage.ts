@@ -46,7 +46,7 @@ export function compactNumber(value: number): string {
 }
 
 /** AI features the dashboard breaks token use down by. */
-export type TokenFeature = 'answers' | 'tailoring' | 'emails' | 'other'
+export type TokenFeature = 'answers' | 'tailoring' | 'emails' | 'agent' | 'other'
 
 /** Which feature each token-carrying usage_events kind belongs to; anything unlisted counts as 'other'. */
 const FEATURE_KINDS: Record<Exclude<TokenFeature, 'other'>, readonly string[]> = {
@@ -56,6 +56,8 @@ const FEATURE_KINDS: Record<Exclude<TokenFeature, 'other'>, readonly string[]> =
   tailoring: ['tailoring_started', 'tailoring_completed', 'tailoring_failed', 'job_analyzed'],
   // Leads: role detection, resume matching and email writing.
   emails: ['lead_email'],
+  // Apply Agent steps on application pages.
+  agent: ['apply_agent'],
 }
 const KIND_FEATURE = new Map<string, TokenFeature>(
   Object.entries(FEATURE_KINDS).flatMap(([feature, kinds]) => kinds.map((kind) => [kind, feature as TokenFeature])),
@@ -80,6 +82,7 @@ export function tokensByFeature(events: TokenEvent[], now = new Date()): Record<
     answers: { today: 0, total: 0 },
     tailoring: { today: 0, total: 0 },
     emails: { today: 0, total: 0 },
+    agent: { today: 0, total: 0 },
     other: { today: 0, total: 0 },
   }
   for (const e of events) {
