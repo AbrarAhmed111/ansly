@@ -1,11 +1,13 @@
+import logging
 from datetime import datetime, timezone
-from typing import List
+from typing import AsyncIterator, List
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from src.app.api.deps import get_gateway, get_rest
 from src.app.applications.agent import load_candidate, plan_step
+from src.app.core import llm_usage
 from src.app.core.auth import AuthUser, get_current_user
 from src.app.db.rest import SupabaseError, SupabaseRest
 from src.app.gateway import GatewayUnavailableError, LLMGateway
@@ -23,6 +25,26 @@ from src.app.schemas.application import (
 )
 
 router = APIRouter(prefix="/applications", tags=["Applications"])
+logger = logging.getLogger("ApplicationsAPI")
+
+
+async def record_agent_usage(rest: SupabaseRest = Depends(get_rest)) -> AsyncIterator[None]:
+    """After an Apply Agent step: its calls go to llm_calls, and one 'apply_agent' usage event carries their tokens
+    so the dashboard's AI usage includes the Apply Agent. Accounting never fails the request."""
+    try:
+        yield
+    finally:
+        calls = llm_usage.drain()
+        if calls:
+            await llm_usage.write_calls(rest, calls)
+            providers = sorted({c.provider for c in calls if c.provider})
+            try:
+                await rest.insert("usage_events", {
+                    "kind": "apply_agent", "tokens": sum(c.total_tokens for c in calls), "llm_calls": len(calls),
+                    "provider": ",".join(providers)[:100] or None,
+                })
+            except SupabaseError as e:
+                logger.warning(f"Could not record Apply Agent usage: {e}")
 
 
 def _now() -> str:
@@ -40,8 +62,8 @@ async def _get_run(rest: SupabaseRest, run_id: UUID) -> dict:
     return rows[0]
 
 
-@router.post("/agent/step", response_model=AgentStepResponse, response_model_by_alias=True,
-             summary="Decide the Apply Agent's next actions on the current application page")
+@router.post("/agent/step", dependencies=[Depends(record_agent_usage)], response_model=AgentStepResponse,
+             response_model_by_alias=True, summary="Decide the Apply Agent's next actions on the current application page")
 async def agent_step(
     request: AgentStepRequest,
     user: AuthUser = Depends(get_current_user),
