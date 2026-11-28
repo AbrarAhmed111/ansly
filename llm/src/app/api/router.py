@@ -9,6 +9,7 @@ from src.app.api.routes.answers import router as answers_router
 from src.app.api.routes.applications import router as applications_router
 from src.app.api.routes.email_connection import router as email_connection_router
 from src.app.api.routes.events import router as events_router
+from src.app.api.routes.job_discovery import router as job_discovery_router
 from src.app.api.routes.job_outreach import router as job_outreach_router
 from src.app.api.routes.jobs import router as jobs_router
 from src.app.api.routes.lead_emails import router as lead_emails_router
@@ -29,6 +30,7 @@ api_router.include_router(profile_router)
 api_router.include_router(memory_router)
 api_router.include_router(resumes_router)
 api_router.include_router(jobs_router)
+api_router.include_router(job_discovery_router)
 api_router.include_router(job_outreach_router)
 api_router.include_router(leads_router)
 api_router.include_router(lead_emails_router)

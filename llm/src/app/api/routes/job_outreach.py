@@ -622,6 +622,19 @@ async def compose_job_outreach(
 
     try:
         library, profile_data = await asyncio.gather(_library(rest), fetch_profile_rows(rest))
+        # Check previous outreach before any LLM call, so a repeat contact costs no tokens.
+        info = dict(row["job_info"])
+        previous_by_email = await find_previous_contacts(
+            rest,
+            _job_candidates(row.get("recipient_email"), row.get("cc_email"), info),
+        )
+        info["previous_contacts"] = [
+            item.model_dump()
+            for contacts in previous_by_email.values()
+            for item in contacts
+        ]
+        if info["previous_contacts"]:
+            return await _previously_contacted(rest, outreach_id, user, row, info, library)
         role = row["job_info"]
         lead = {"description": row["job_text"], "author_name": None}
         matching_failed = False
@@ -641,17 +654,8 @@ async def compose_job_outreach(
             resume,
             post_char_limit=MAX_JOB_TEXT_CHARS,
             instructions=_instructions_for_email(row["job_info"]),
+            notes=request.notes,
         )
-        info = dict(row["job_info"])
-        previous_by_email = await find_previous_contacts(
-            rest,
-            _job_candidates(row.get("recipient_email"), row.get("cc_email"), info),
-        )
-        info["previous_contacts"] = [
-            item.model_dump()
-            for contacts in previous_by_email.values()
-            for item in contacts
-        ]
         if info.get("requested_subject"):
             email.subject = info["requested_subject"]
         email.subject = _personalize_subject(email.subject, profile_data)
@@ -749,6 +753,40 @@ async def compose_job_outreach(
     except SupabaseError as e:
         logger.error(f"Could not compose Job Outreach for user {user.id}: {e}")
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, "Could not prepare your application email.") from e
+
+
+async def _previously_contacted(
+    rest: SupabaseRest, outreach_id: UUID, user: AuthUser, row: Dict[str, Any],
+    info: Dict[str, Any], library: List[Dict[str, Any]],
+) -> JobOutreachResponse:
+    """Stops before email generation: the company was already contacted. The user can still write one on request."""
+    info["review_reasons"] = [
+        "This recipient was previously contacted for an equivalent role. Review before sending again.",
+    ]
+    values = {
+        "status": "needs_review",
+        "auto_send_authorized": False,
+        "subject": info.get("requested_subject") or "",
+        "body": "",
+        "resume_selection": "needs_selection",
+        "error_code": None,
+        "error_message": None,
+        "job_info": info,
+    }
+    updated = await rest.update(
+        "job_outreach_drafts", {"id": f"eq.{outreach_id}", "status": "eq.analyzed"}, values,
+    )
+    if not updated:
+        return _response(await _get_row(rest, outreach_id), library)
+    previous = [PreviousContact.model_validate(item) for item in info["previous_contacts"]]
+    return _response(
+        updated[0],
+        library,
+        _duplicate_token(
+            str(user.id), str(outreach_id), updated[0].get("recipient_email"), updated[0].get("cc_email"),
+            info, previous,
+        ),
+    )
 
 
 def _instructions_for_email(info: Dict[str, Any]) -> Optional[str]:

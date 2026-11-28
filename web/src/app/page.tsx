@@ -5,6 +5,7 @@ import type { ReactNode } from 'react'
 import founderPhoto from '@/assets/img/founder.png'
 import { GmailLogo } from '@/components/email-connection'
 import { ProvenanceDemo } from '@/components/landing/provenance-demo'
+import { AgentSection } from '@/components/landing/agent-section'
 import { GmailShowcase, ProductTour } from '@/components/landing/showcase'
 import { LogoMark } from '@/components/logo'
 import { Reveal } from '@/components/reveal'
@@ -91,7 +92,7 @@ const REVIEWS: { name: string; role: string; quote: string; tone: string; founde
 
 const REFUSALS: { title: string; body: string }[] = [
   { title: 'Invent experience', body: 'If it isn’t in your profile or resume, it doesn’t go in an answer or a resume.' },
-  { title: 'Submit an application form', body: 'The extension only fills a field when you click Fill. You submit the application yourself.' },
+  { title: 'Submit without your say-so', body: 'The Apply Agent submits only for an application you authorized. Otherwise it stops at Ready to submit and waits for you.' },
   { title: 'Browse LinkedIn for you', body: 'It reads only the posts already on your screen. No scrolling, no automation.' },
   { title: 'Send email without your authorization', body: 'Job Outreach only sends after you choose Analyze and Send, or review the draft and click Send Email.' },
 ]
@@ -104,7 +105,7 @@ const FAQ: { q: string; a: string }[] = [
   },
   {
     q: 'Does it submit applications for me?',
-    a: 'The extension never submits application forms: it drafts answers for you to review and fill. For email applications, paste the job ad into Job Outreach and choose Analyze to review before sending, or Analyze and Send to authorize sending when recipient, instructions, email, and resume checks are confident.',
+    a: 'Only if you allow it. The Apply Agent can submit a form, but only for an application you authorized. Otherwise it stops at Ready to submit and you press Submit yourself. For email applications, paste the job ad into Job Outreach and choose Analyze to review before sending, or Analyze and Send to authorize sending when recipient, instructions, email, and resume checks are confident.',
   },
   {
     q: 'Which job sites does the extension work on?',
@@ -266,6 +267,9 @@ export default function Home() {
             </Reveal>
           </Container>
         </section>
+
+        {/* 3b. Ansly Agent: the flagship, shown in full */}
+        <AgentSection />
 
         {/* 4. Gmail: scene first, explanation second */}
         <section className="border-t border-border bg-surface-muted/40">

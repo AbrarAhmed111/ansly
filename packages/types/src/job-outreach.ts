@@ -90,4 +90,6 @@ export interface AnalyzeJobOutreachRequest {
 
 export interface ComposeJobOutreachRequest {
   mode: 'analyze' | 'analyze_and_send'
+  /** The candidate's own instructions for the first email (tone, facts to mention, salary readiness). */
+  notes?: string
 }

@@ -148,7 +148,7 @@ export default async function DashboardPage() {
         )}
         <QuickAction icon={BookmarkCheck} title="Saved answers" body="Reused on similar questions." href="/saved-answers" count={savedCount ?? 0} />
         <QuickAction icon={Brain} title="Memory" body="Facts Ansly learned from you." href="/memory" />
-        <QuickAction icon={Puzzle} title="Extension" body="Draft answers on any application form." href="/extension" primary={hasMaster && percent === 100} />
+        <QuickAction icon={Puzzle} title="Extension" body="Answers, and the Apply Agent, on job sites." href="/extension" primary={hasMaster && percent === 100} />
       </nav>
 
       {/* Completeness: the full checklist only while something is missing */}

@@ -46,6 +46,13 @@ import type {
   TailoringResponse,
   UpdateTailoringChangeRequest,
   UpdateResumeRequest,
+  DiscoveryBoard,
+  DiscoveryFilters,
+  DiscoveryPage,
+  DiscoveryPostingDetail,
+  DiscoveryProfile,
+  DiscoveryRun,
+  DiscoveryState,
 } from '@ansly/types'
 import { invalidate } from '@/lib/cache'
 import { createClient } from '@/lib/supabase/client'
@@ -62,7 +69,7 @@ export class ApiError extends Error {
   }
 }
 
-type Method = 'GET' | 'POST' | 'PATCH' | 'DELETE'
+type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
 
 /** Calls the llm API as the signed-in user (the API checks the Supabase JWT). */
 async function request<T>(method: Method, path: string, body?: unknown): Promise<T> {
@@ -263,8 +270,11 @@ export const analyzeJob = (req: AnalyzeJobRequest) => call<AnalyzeJobResponse>('
 export const analyzeJobOutreach = (req: { id: string; job_text: string }) =>
   call<JobOutreachResponse>('/api/v1/job-outreach/analyze', req)
 
-export const composeJobOutreach = (id: string, mode: 'analyze' | 'analyze_and_send') =>
-  call<JobOutreachResponse>(`/api/v1/job-outreach/${encodeURIComponent(id)}/compose`, { mode })
+export const composeJobOutreach = (id: string, mode: 'analyze' | 'analyze_and_send', notes?: string) =>
+  call<JobOutreachResponse>(`/api/v1/job-outreach/${encodeURIComponent(id)}/compose`, {
+    mode,
+    ...(notes ? { notes } : {}),
+  })
 
 export const sendJobOutreach = (id: string, req: SendJobOutreachRequest) =>
   call<JobOutreachResponse>(`/api/v1/job-outreach/${encodeURIComponent(id)}/send`, req)
@@ -306,3 +316,60 @@ export const deleteTailoring = (id: string) =>
   request<void>('DELETE', `/api/v1/tailorings/${encodeURIComponent(id)}`).then(() => {
     invalidate('tailorings:')
   })
+
+// Job Discovery ------------------------------------------------------------------------------------------------------
+
+const discoveryQuery = (filters: DiscoveryFilters): string => {
+  const params = new URLSearchParams()
+  const add = (key: string, values: readonly (string | number | boolean)[] | undefined) =>
+    values?.forEach((value) => params.append(key, String(value)))
+  add('work_mode', filters.work_mode)
+  add('region', filters.region)
+  add('exclude_region', filters.exclude_region)
+  if (filters.include_unknown_region) params.set('include_unknown_region', 'true')
+  if (filters.visa && filters.visa !== 'any') params.set('visa', filters.visa)
+  add('include', filters.include)
+  if (filters.include_mode) params.set('include_mode', filters.include_mode)
+  add('exclude', filters.exclude)
+  if (filters.q) params.set('q', filters.q)
+  add('status', filters.status)
+  if (filters.posted_within_days) params.set('posted_within_days', String(filters.posted_within_days))
+  if (filters.min_score) params.set('min_score', String(filters.min_score))
+  if (filters.company) params.set('company', filters.company)
+  if (filters.sort) params.set('sort', filters.sort)
+  params.set('limit', String(filters.limit ?? 50))
+  params.set('offset', String(filters.offset ?? 0))
+  return params.toString()
+}
+
+export const listDiscoveryPostings = (filters: DiscoveryFilters) =>
+  request<DiscoveryPage>('GET', `/api/v1/jobs/discovery/postings?${discoveryQuery(filters)}`)
+
+export const getDiscoveryPosting = (id: string) =>
+  request<DiscoveryPostingDetail>('GET', `/api/v1/jobs/discovery/postings/${encodeURIComponent(id)}`)
+
+export const getDiscoveryProfile = () => request<DiscoveryProfile | null>('GET', '/api/v1/jobs/discovery/profile')
+
+export const saveDiscoveryProfile = (profile: DiscoveryProfile) =>
+  request<DiscoveryProfile>('PUT', '/api/v1/jobs/discovery/profile', profile)
+
+export const listDiscoveryBoards = () => request<DiscoveryBoard[]>('GET', '/api/v1/jobs/discovery/boards')
+
+export const addDiscoveryBoard = (req: { url: string; company_name: string }) =>
+  call<DiscoveryBoard>('/api/v1/jobs/discovery/boards', req)
+
+export const refreshDiscovery = (boardIds: string[] = []) =>
+  call<DiscoveryRun>('/api/v1/jobs/discovery/refresh', { board_ids: boardIds })
+
+export const latestDiscoveryRun = () => request<DiscoveryRun | null>('GET', '/api/v1/jobs/discovery/runs/latest')
+
+export const setDiscoveryState = (id: string, req: { saved?: boolean; hidden?: boolean; notes?: string }) =>
+  request<DiscoveryState>('PUT', `/api/v1/jobs/discovery/postings/${encodeURIComponent(id)}/state`, req)
+
+export const openDiscoveryApplication = (id: string) =>
+  call<{ url: string; clicked_at: string }>(`/api/v1/jobs/discovery/postings/${encodeURIComponent(id)}/apply`, {})
+
+export const recordDiscoveryOutreach = (
+  id: string,
+  req: { outreach_id: string; status: 'sent' | 'draft' | 'needs_review' | 'failed' },
+) => request<DiscoveryState>('PUT', `/api/v1/jobs/discovery/postings/${encodeURIComponent(id)}/outreach`, req)

@@ -19,6 +19,7 @@ class AnalyzeJobOutreachRequest(Strict):
 
 class ComposeJobOutreachRequest(Strict):
     mode: Literal["analyze", "analyze_and_send"]
+    notes: Optional[str] = Field(default=None, max_length=2000)
 
 
 class RegenerateJobOutreachRequest(Strict):

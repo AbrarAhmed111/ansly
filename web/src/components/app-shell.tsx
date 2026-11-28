@@ -1,7 +1,7 @@
 'use client'
 
 import { clsx } from 'clsx'
-import { BookmarkCheck, Brain, FilePen, Files, Rocket, FileText, LayoutDashboard, LogOut, Menu, Plus, Puzzle, Search, Send, Settings, ShieldCheck, UserRound, Wand2, type LucideIcon } from 'lucide-react'
+import { BookmarkCheck, Brain, Compass, FilePen, Files, Rocket, FileText, LayoutDashboard, LogOut, Menu, Plus, Puzzle, Search, Send, Settings, ShieldCheck, UserRound, Wand2, type LucideIcon } from 'lucide-react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
@@ -47,6 +47,7 @@ const GROUPS: { label?: string; items: NavItem[] }[] = [
     label: 'Jobs',
     items: [
       { href: '/leads', label: 'Leads from LinkedIn', icon: Search },
+      { href: '/jobs', label: 'Job Discovery', icon: Compass },
       { href: '/job-outreach', label: 'Job Outreach', icon: Send },
     ],
   },

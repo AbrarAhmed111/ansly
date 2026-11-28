@@ -52,6 +52,9 @@ const STEPS = [
   'Sending email',
 ]
 
+/** Added to the first email when the candidate ticks the salary option. */
+const SALARY_READY_LINE = 'Mention that I am ready to work at your required salary.'
+
 /** Quick requests for a rewrite; each adds a line to the notes. */
 const REWRITE_HINTS = ['Make it shorter', 'More formal', 'Warmer and more personal', 'Lead with my most relevant project']
 
@@ -81,11 +84,29 @@ export default function JobOutreachPage() {
   const [autoSendSkipped, setAutoSendSkipped] = useState(false)
   const [rewriteOpen, setRewriteOpen] = useState(false)
   const [rewriteNotes, setRewriteNotes] = useState('')
+  const [instructions, setInstructions] = useState('')
+  const [salaryReady, setSalaryReady] = useState(false)
   const requestKey = useRef<{ text: string; mode: Mode; id: string } | null>(null)
   const progressRef = useRef<HTMLDivElement>(null)
   const [restored, setRestored] = useState(false)
   const library = useRoleResumes()
   const [confirm, confirmDialog] = useConfirm()
+  const isSent = result?.status === 'sent'
+  const [resetIn, setResetIn] = useState(5)
+
+  // After a send, count down and clear the card so the next application form returns.
+  useEffect(() => {
+    if (!isSent) return
+    setResetIn(5)
+    const timer = window.setInterval(() => setResetIn((seconds) => seconds - 1), 1000)
+    return () => window.clearInterval(timer)
+  }, [isSent, result?.id])
+
+  useEffect(() => {
+    if (isSent && resetIn <= 0) reset()
+    // reset() only clears local state, so it is safe to run from this countdown.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isSent, resetIn])
 
   useEffect(() => {
     const saved = loadJobOutreachDraft()
@@ -146,6 +167,11 @@ export default function JobOutreachPage() {
     clearJobOutreachDraft()
   }
 
+  /** The candidate's own instructions for the first email, plus the salary line when ticked. */
+  function firstEmailNotes() {
+    return [instructions.trim(), salaryReady ? SALARY_READY_LINE : ''].filter(Boolean).join('\n')
+  }
+
   async function run(mode: Mode, text = jobText.trim()) {
     if (text.length < 30) {
       setError('Paste the complete job advertisement to get started.')
@@ -173,7 +199,7 @@ export default function JobOutreachPage() {
         return
       }
       setProgressStep(2)
-      const composed = await composeJobOutreach(analysis.id, mode)
+      const composed = await composeJobOutreach(analysis.id, mode, firstEmailNotes())
       setProgressStep(4)
       if (mode === 'analyze_and_send' && composed.can_auto_send) {
         show(composed)
@@ -349,6 +375,32 @@ export default function JobOutreachPage() {
               className="min-h-64 resize-y"
             />
           </Field>
+          <Field
+            label="Additional instructions"
+            htmlFor="job-outreach-instructions"
+            hint="Optional"
+            help="Tell Ansly what to mention or how to phrase the email, e.g. “Say I can start in two weeks”."
+          >
+            <Textarea
+              id="job-outreach-instructions"
+              rows={3}
+              maxLength={2000}
+              value={instructions}
+              disabled={active}
+              onChange={(event) => setInstructions(event.target.value)}
+              placeholder="Anything the email should include or avoid."
+            />
+          </Field>
+          <label className="flex items-center gap-2 text-body-sm text-fg">
+            <input
+              type="checkbox"
+              checked={salaryReady}
+              disabled={active}
+              onChange={(event) => setSalaryReady(event.target.checked)}
+              className="h-4 w-4 accent-accent"
+            />
+            Mention that I am ready to work at your required salary
+          </label>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-4">
               <span className="text-caption text-subtle">{jobText.length.toLocaleString()} / 20,000</span>
@@ -441,6 +493,9 @@ export default function JobOutreachPage() {
                     {sentResume ? `, with ${sentResume.label || sentResume.name} attached` : ''}.
                   </p>
                   <p className="mt-1 text-caption text-muted">Subject: {result.subject}</p>
+                  <p className="mt-2 text-caption font-medium text-success" aria-live="polite">
+                    Clearing this in {resetIn}…
+                  </p>
                 </div>
               </div>
               <div className="flex justify-end">

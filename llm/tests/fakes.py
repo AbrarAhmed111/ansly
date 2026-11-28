@@ -96,6 +96,12 @@ class FakeRest:
         for key, value in params.items():
             if key in ("select", "order", "limit"):
                 continue
+            if "." in key and key not in row:
+                # Embedded-resource filter (PostgREST `table.column`): read it from the embedded object.
+                target = row
+                for part in key.split("."):
+                    target = target.get(part) if isinstance(target, dict) else None
+                row = {**row, key: target}
             if value.startswith("eq.") and str(row.get(key)).lower() != value[3:].lower():
                 return False
             if value.startswith("neq."):
@@ -111,7 +117,7 @@ class FakeRest:
                 if (value.startswith("lt.") and not left < right) or (value.startswith("gt.") and not left > right):
                     return False
             if value.startswith("in.("):
-                options = value[4:-1].split(",")
+                options = [option.strip().strip('"') for option in value[4:-1].split(",")]
                 if str(row.get(key)) not in options:
                     return False
         return True

@@ -2,7 +2,7 @@
 Shared Route Dependencies.
 """
 
-from fastapi import Depends
+from fastapi import Depends, HTTPException, status
 
 from src.app.answers.engine import AnswerEngine
 from src.app.core.auth import AuthUser, get_current_user
@@ -25,6 +25,14 @@ tailoring_pipeline = TailoringPipeline(gateway)
 def get_rest(user: AuthUser = Depends(get_current_user)) -> SupabaseRest:
     """A Supabase client acting as the signed-in user (row-level security applies)."""
     return SupabaseRest(get_settings(), user.token)
+
+
+def get_service_rest() -> SupabaseRest:
+    """Server credential for the shared Job Discovery cache. Never used for user-owned rows."""
+    settings = get_settings()
+    if not settings.SUPABASE_URL or not settings.SUPABASE_SERVICE_ROLE_KEY:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Job Discovery is not configured on this server.")
+    return SupabaseRest(settings, settings.SUPABASE_SERVICE_ROLE_KEY)
 
 
 def get_answer_engine() -> AnswerEngine:

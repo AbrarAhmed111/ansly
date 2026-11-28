@@ -400,11 +400,16 @@ async def test_previous_linkedin_contact_pauses_job_outreach_until_explicit_send
         assert composed["can_auto_send"] is False
         assert composed["previous_contacts"][0]["source"] == "linkedin_leads"
         assert composed["duplicate_confirmation_token"]
+        assert composed["body"] == ""
 
         paused = await client.post(f"/api/v1/job-outreach/{outreach_id}/send", json={"automatic": True})
         assert paused.status_code == 200
         assert paused.json()["status"] == "needs_review"
         send.assert_not_awaited()
+
+        written = await client.post(f"/api/v1/job-outreach/{outreach_id}/regenerate", json={})
+        assert written.status_code == 200 and written.json()["body"]
+        composed = written.json()
 
         repeated = await client.post(
             f"/api/v1/job-outreach/{outreach_id}/send",

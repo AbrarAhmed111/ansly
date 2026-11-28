@@ -33,6 +33,9 @@ class Settings(BaseSettings):
     SUPABASE_PUBLISHABLE_KEY: str = ""
     # Only needed if the project still signs user JWTs with the legacy HS256 secret.
     SUPABASE_JWT_SECRET: str = ""
+    # Job Discovery's shared board cache (job_boards / job_postings) is server-only: writes and reads of those
+    # tables use this key, never a user's token. Discovery endpoints answer 503 until it is set.
+    SUPABASE_SERVICE_ROLE_KEY: str = ""
 
     # Gmail sending for Leads (send-only scope). Create an OAuth "Web application" client in Google Cloud; its
     # authorized redirect URI is the web app's /settings/email/callback page.

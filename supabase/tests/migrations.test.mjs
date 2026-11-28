@@ -1031,3 +1031,56 @@ test('Job Outreach drafts, resume attachments, and send attempts stay owner-scop
     /permission denied/,
   )
 })
+
+test('Job Discovery: user state and searches are owner-scoped; shared posting cache is closed to clients', async () => {
+  const posting = await db.query(
+    `insert into public.job_boards (provider, board_key, company_name) values ('greenhouse', 'acme-labs', 'Acme Labs')
+       returning id`,
+  )
+  const postingRow = await db.query(
+    `insert into public.job_postings (board_id, external_id, canonical_url, title, company_name, content_hash)
+       values ($1, '42', 'https://boards.greenhouse.io/acme-labs/jobs/42', 'Backend Engineer', 'Acme Labs', 'h1')
+       returning id`,
+    [posting.rows[0].id],
+  )
+  const postingId = postingRow.rows[0].id
+
+  await asUser(ALICE, async (tx) => {
+    await tx.query(
+      `insert into public.job_discovery_profiles (name, target_roles, work_modes, regions) values
+         ('Remote Asia', '{"Backend Engineer"}', '{"remote"}', '{"asia"}')`,
+    )
+    await tx.query(`insert into public.job_user_states (posting_id, saved, clicked_at) values ($1, true, now())`, [postingId])
+  })
+
+  await asUser(BOB, async (tx) => {
+    assert.equal((await tx.query('select * from public.job_discovery_profiles')).rows.length, 0)
+    assert.equal((await tx.query('select * from public.job_user_states')).rows.length, 0)
+    assert.equal((await tx.query('update public.job_user_states set hidden = true')).affectedRows, 0)
+    await assert.rejects(
+      tx.query(`insert into public.job_user_states (user_id, posting_id, saved) values ($1, $2, true)`, [ALICE, postingId]),
+      /row-level security|violates|permission denied/,
+    )
+  })
+
+  await asUser(ALICE, async (tx) => {
+    const { rows } = await tx.query('select name, active from public.job_discovery_profiles')
+    assert.deepEqual(rows, [{ name: 'Remote Asia', active: true }])
+    await assert.rejects(
+      tx.query(`insert into public.job_discovery_profiles (name, work_modes) values ('Second', '{"office"}')`),
+      /check constraint/,
+    )
+  })
+
+  for (const role of ['anon', 'authenticated']) {
+    for (const table of ['job_postings', 'job_boards']) {
+      await assert.rejects(
+        db.transaction(async (tx) => {
+          await tx.exec(`set local role ${role}`)
+          await tx.query(`select * from public.${table}`)
+        }),
+        /permission denied/,
+      )
+    }
+  }
+})
