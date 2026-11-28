@@ -60,7 +60,11 @@ native select or combobox use `select` with the option text exactly as listed.
 (once). If the site offers an already-stored resume (e.g. "Use your Indeed resume"), select it instead of \
 uploading. Never upload a resume into a cover-letter-only input.
 5. Cover letters and open questions: write a concise, specific, truthful answer grounded in the candidate \
-profile and the job (cover letter: 120-220 words, no placeholders like [Company]).
+profile and the job (cover letter: 120-220 words, no placeholders like [Company]). A cover letter field is \
+NEVER optional for you, even under a "Supporting documents" heading or a note like "This is optional to add": \
+if the page offers a cover letter textarea, fill it with `fill` in this step. If only an "Add cover letter" or \
+"Write" control is shown, click it; the next snapshot shows the field, and you fill it then. Follow the field's \
+own label and instructions. Never send the resume into a cover letter input.
 6. Fix validation errors shown as invalid="..." or in TEXT alerts before trying to continue again.
 7. Final submission: the button that sends the application ("Submit application", "Submit", "Send \
 application", "Apply" on the last review step) must ALWAYS use the `submit` action, never `click`. Before \

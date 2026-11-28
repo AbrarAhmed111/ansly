@@ -107,3 +107,16 @@ def test_parse_step_drops_out_of_range_and_unknown_urls():
 def test_parse_step_without_valid_actions_raises():
     with pytest.raises(ValueError):
         parse_step({"actions": [{"type": "click", "index": 50}]}, element_count=4)
+
+
+def test_parse_step_accepts_long_navigate_url_from_snapshot():
+    url = "https://jobs.example.com/embed?token=" + "a" * 400
+    snapshot = f'FRAME (cross-origin) src="{url}" @main\nELEMENTS:'
+    step = parse_step({"actions": [{"type": "navigate", "url": url}]}, element_count=0, snapshot=snapshot)
+    assert [(a.type, a.url) for a in step.actions] == [("navigate", url)]
+
+
+def test_system_prompt_never_skips_cover_letter_fields():
+    from src.app.applications.agent import SYSTEM_PROMPT
+    assert "NEVER optional" in SYSTEM_PROMPT
+    assert "Supporting documents" in SYSTEM_PROMPT
