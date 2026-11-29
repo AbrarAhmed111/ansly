@@ -6,6 +6,7 @@ normalized postings. Provider limits are explicit: Greenhouse's list endpoint ha
 skip/limit, Ashby returns the published postings in one document. None of them offers global job search.
 """
 
+import asyncio
 import html
 import logging
 import re
@@ -350,7 +351,8 @@ class HimalayasAdapter(_Base):
     provider = "himalayas"
     complete_listing = False
     url = "https://himalayas.app/jobs/api"
-    max_pages = 100  # 20 per page: the newest ~2,000 of its worldwide feed per refresh
+    max_pages = 50  # 20 per page: the newest ~1,000 of its worldwide feed per refresh
+    page_pause = 0.4  # seconds between pages, so one refresh never trips its rate limit
 
     async def fetch(self, client: httpx.AsyncClient, board_key: str) -> List[Posting]:
         postings: List[Posting] = []
@@ -378,6 +380,7 @@ class HimalayasAdapter(_Base):
             cursor = data.get("nextCursor")
             if not cursor or not jobs:
                 break
+            await asyncio.sleep(self.page_pause)
         return postings
 
 
