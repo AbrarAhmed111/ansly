@@ -1084,3 +1084,39 @@ test('Job Discovery: user state and searches are owner-scoped; shared posting ca
     }
   }
 })
+
+test('Direct contacts: research cache is closed to clients; contact actions are owner-only', async () => {
+  const board = await db.query(
+    `insert into public.job_boards (provider, board_key, company_name) values ('lever', 'xyz-tech', 'XYZ') returning id`,
+  )
+  const posting = await db.query(
+    `insert into public.job_postings (board_id, external_id, canonical_url, title, company_name, content_hash,
+       company_website)
+     values ($1, 'c1', 'https://jobs.lever.co/xyz-tech/c1', 'Engineer', 'XYZ', 'h', 'https://xyz.io') returning id`,
+    [board.rows[0].id],
+  )
+  await db.query(`insert into public.contact_research (research_key, scope, company_name) values ('company:xyz', 'company', 'XYZ')`)
+  await assert.rejects(
+    db.query(`insert into public.job_postings (board_id, external_id, canonical_url, title, company_name, content_hash,
+       company_website) values ($1, 'c2', 'https://x/2', 'E', 'XYZ', 'h', 'http://insecure.io')`, [board.rows[0].id]),
+    /check constraint/,
+  )
+  const postingId = posting.rows[0].id
+  await asUser(ALICE, async (tx) => {
+    await tx.query(`insert into public.job_contact_actions (posting_id, contact_key, saved) values ($1, 'email:jobs@xyz.io', true)`,
+      [postingId])
+  })
+  await asUser(BOB, async (tx) => {
+    assert.equal((await tx.query('select * from public.job_contact_actions')).rows.length, 0)
+    assert.equal((await tx.query('update public.job_contact_actions set verified_by_user = true')).affectedRows, 0)
+  })
+  for (const role of ['anon', 'authenticated']) {
+    await assert.rejects(
+      db.transaction(async (tx) => {
+        await tx.exec(`set local role ${role}`)
+        await tx.query('select * from public.contact_research')
+      }),
+      /permission denied/,
+    )
+  }
+})
