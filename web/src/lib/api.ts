@@ -53,6 +53,7 @@ import type {
   DiscoveryProfile,
   DiscoveryRun,
   DiscoveryState,
+  DirectContactsResult,
 } from '@ansly/types'
 import { invalidate } from '@/lib/cache'
 import { createClient } from '@/lib/supabase/client'
@@ -374,3 +375,19 @@ export const recordDiscoveryOutreach = (
   id: string,
   req: { outreach_id: string; status: 'sent' | 'draft' | 'needs_review' | 'failed' },
 ) => request<DiscoveryState>('PUT', `/api/v1/jobs/discovery/postings/${encodeURIComponent(id)}/outreach`, req)
+
+export const getDirectContacts = (postingId: string) =>
+  request<DirectContactsResult>('GET', `/api/v1/jobs/discovery/postings/${encodeURIComponent(postingId)}/contacts`)
+
+export const findDirectContacts = (postingId: string, refresh = false) =>
+  call<DirectContactsResult>(`/api/v1/jobs/discovery/postings/${encodeURIComponent(postingId)}/contacts`, { refresh })
+
+export const setDirectContactAction = (
+  postingId: string,
+  req: { contact_key: string; contact: Record<string, unknown>; saved?: boolean; verified?: boolean },
+) =>
+  request<{ contact_key: string; saved: boolean; verified_by_user: boolean }>(
+    'PUT',
+    `/api/v1/jobs/discovery/postings/${encodeURIComponent(postingId)}/contacts/actions`,
+    req,
+  )

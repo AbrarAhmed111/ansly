@@ -2,7 +2,7 @@
 
 import { clsx } from 'clsx'
 import type { DiscoveryPosting } from '@ansly/types'
-import { Bookmark, BookmarkCheck, EyeOff, ExternalLink, Mail, Send, Sparkles } from 'lucide-react'
+import { Bookmark, BookmarkCheck, EyeOff, ExternalLink, Globe, Mail, Send, Sparkles, UserSearch } from 'lucide-react'
 import { useState } from 'react'
 import { Badge, Button, Card, IconButton, Spinner } from '@/components/ui'
 import {
@@ -77,6 +77,7 @@ export function PostingCard({
   onEmail,
   onToggleSave,
   onHide,
+  onFindContact,
   loadDescription,
 }: {
   posting: DiscoveryPosting
@@ -91,6 +92,7 @@ export function PostingCard({
   onEmail: () => void
   onToggleSave: () => void
   onHide: () => void
+  onFindContact: () => void
   loadDescription: () => Promise<string>
 }) {
   const route = emailRoute(posting)
@@ -116,7 +118,15 @@ export function PostingCard({
             {posting.title}
           </button>
           <p className="mt-0.5 truncate text-body text-muted" title={posting.location ?? undefined}>
-            {posting.company_name}
+            {posting.company_website ? (
+              <a href={posting.company_website} target="_blank" rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 hover:text-fg hover:underline" title={posting.company_website}>
+                {posting.company_name}
+                <Globe className="size-3.5" aria-label="Company website" />
+              </a>
+            ) : (
+              posting.company_name
+            )}
             {posting.location ? ` · ${posting.location}` : ''}
           </p>
         </div>
@@ -186,6 +196,9 @@ export function PostingCard({
             {state.outreach_status === 'sent' ? 'Emailed' : compact ? 'Email' : 'Email with Ansly'}
           </Button>
         )}
+        <Button size="sm" variant="secondary" icon={UserSearch} onClick={onFindContact}>
+          {compact ? 'Contact' : 'Find direct contact'}
+        </Button>
         <IconButton icon={state.saved ? BookmarkCheck : Bookmark} label={state.saved ? 'Saved' : 'Save'}
           onClick={onToggleSave} disabled={busy === 'save'} aria-pressed={state.saved} />
         {!compact && (

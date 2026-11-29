@@ -110,6 +110,8 @@ export interface DiscoveryPosting {
   application_url: string | null
   /** The opening of the description (about 400 characters); the full text comes from the detail endpoint. */
   snippet: string | null
+  /** The employer's own site, when the listing or contact research makes it clear. */
+  company_website: string | null
   contacts: DiscoveryContact[]
   score: number
   match_category: DiscoveryMatchCategory
@@ -171,4 +173,52 @@ export interface DiscoveryFilters {
   has_email?: boolean
   limit?: number
   offset?: number
+}
+
+// Find Direct Contact -------------------------------------------------------------------------------------------------
+
+export type DirectContactType =
+  | 'direct_recruiter'
+  | 'hiring_manager'
+  | 'talent_hr'
+  | 'careers_email'
+  | 'founder'
+  | 'general_contact'
+
+export interface DirectContactSource {
+  url: string
+  kind: 'job_listing' | 'official_site' | 'linkedin_profile' | 'linkedin_post' | 'web'
+  excerpt: string
+  query: string | null
+}
+
+export interface DirectContact {
+  key: string
+  name: string | null
+  role: string | null
+  email: string | null
+  /** official_site: on the company's own site. public_listing: in a job ad or public post. none: no email found.
+   * Ansly never guesses an address from a name pattern. */
+  email_status: 'official_site' | 'public_listing' | 'none'
+  linkedin_url: string | null
+  contact_type: DirectContactType
+  confidence: 'high' | 'medium' | 'low'
+  reason: string
+  relevant_to_role: boolean
+  flags: string[]
+  sources: DirectContactSource[]
+  saved: boolean
+  verified_by_user: boolean
+}
+
+export interface DirectContactsResult {
+  status: 'none' | 'running' | 'completed' | 'partial' | 'failed'
+  contacts: DirectContact[]
+  website: string | null
+  searched_at: string | null
+  /** False when the server has no web-search key: only the company's own site was read. */
+  search_enabled: boolean
+  queries_used: number
+  pages_read: number
+  errors: string[]
 }
