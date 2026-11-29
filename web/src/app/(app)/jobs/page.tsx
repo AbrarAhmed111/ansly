@@ -9,6 +9,7 @@ import { useConfirm } from '@/components/dialog'
 import { BoardsPanel } from '@/components/jobs/boards-panel'
 import { DiscoveryFilters } from '@/components/jobs/discovery-filters'
 import { PostingCard, type PostingBusy } from '@/components/jobs/posting-card'
+import { ContactsSheet } from '@/components/jobs/contacts-sheet'
 import { PostingDetail } from '@/components/jobs/posting-detail'
 import { Alert, Button, EmptyState, PageHeader, SearchInput, SegmentedControl, Skeleton } from '@/components/ui'
 import {
@@ -109,6 +110,7 @@ export default function JobDiscoveryPage() {
   const [sending, setSending] = useState(false)
   const [confirm, confirmElement] = useConfirm()
   const [view, setView] = useView()
+  const [contactsFor, setContactsFor] = useState<DiscoveryPosting | null>(null)
   const descriptions = useRef<Map<string, string>>(new Map())
 
   const loadDescription = useCallback(async (id: string) => {
@@ -138,6 +140,15 @@ export default function JobDiscoveryPage() {
 
   const loadList = useCallback(async (state: JobSearchState, offset: number) => {
     const seq = ++requestSeq.current
+    const cacheKey = `ansly.jobs.list:${JSON.stringify(toFilters(state))}`
+    if (offset === 0) {
+      try {
+        const cached = window.sessionStorage.getItem(cacheKey)
+        if (cached) setPage((current) => current ?? JSON.parse(cached))
+      } catch {
+        // No cached page: wait for the server.
+      }
+    }
     setLoading(true)
     setLoadError(null)
     if (offset === 0) {
@@ -147,6 +158,13 @@ export default function JobDiscoveryPage() {
     try {
       const next = await listDiscoveryPostings(toFilters(state, { limit: PAGE_SIZE, offset }))
       if (seq !== requestSeq.current) return
+      if (offset === 0) {
+        try {
+          window.sessionStorage.setItem(cacheKey, JSON.stringify(next))
+        } catch {
+          // Storage full or blocked: caching is only a speed-up.
+        }
+      }
       setPage((current) =>
         offset === 0 || !current ? next : { ...next, items: [...current.items, ...next.items] },
       )
@@ -283,11 +301,13 @@ export default function JobDiscoveryPage() {
   }
 
   /** One job through Job Outreach: analyze, write, then send only when Job Outreach says the send is confident. */
-  const emailPosting = useCallback(async (posting: DiscoveryPosting, quiet = false): Promise<OutreachResult> => {
+  const emailPosting = useCallback(async (posting: DiscoveryPosting, quiet = false, recipient?: string): Promise<OutreachResult> => {
     setBusyFor(posting.id, 'email')
     try {
       const full = await getDiscoveryPosting(posting.id)
-      const analysis = await analyzeJobOutreach({ id: crypto.randomUUID(), job_text: outreachJobText(full) })
+      // A contact picked in Find Direct Contact becomes the application address Job Outreach reads.
+      const jobText = outreachJobText(full) + (recipient ? `\n\nSend your application by email to ${recipient}.` : '')
+      const analysis = await analyzeJobOutreach({ id: crypto.randomUUID(), job_text: jobText })
       if (analysis.status !== 'analyzed' && !analysis.body) {
         if (!quiet) {
           toast.error(analysis.error_message || 'Job Outreach could not read this listing. Use the application link instead.')
@@ -410,34 +430,36 @@ export default function JobDiscoveryPage() {
     }
   }
 
+  // Save and Hide answer instantly: the card changes first, and the change is undone if the server refuses it.
   const toggleSave = async (posting: DiscoveryPosting) => {
-    setBusyFor(posting.id, 'save')
+    const saved = !posting.state.saved
+    applyState(posting.id, {
+      ...posting.state,
+      saved,
+      statuses: saved ? [...new Set([...posting.state.statuses, 'saved' as const])] : posting.state.statuses.filter((s) => s !== 'saved'),
+    })
     try {
-      applyState(posting.id, await setDiscoveryState(posting.id, { saved: !posting.state.saved }))
+      applyState(posting.id, await setDiscoveryState(posting.id, { saved }))
     } catch (reason) {
+      applyState(posting.id, posting.state)
       toast.error(errorMessage(reason))
-    } finally {
-      setBusyFor(posting.id, null)
     }
   }
 
   const hide = async (posting: DiscoveryPosting) => {
-    setBusyFor(posting.id, 'hide')
+    const before = page
+    toggleSelect(posting, false)
+    if (search.status !== 'hidden') {
+      setPage((current) =>
+        current ? { ...current, total: Math.max(0, current.total - 1), items: current.items.filter((p) => p.id !== posting.id) } : current,
+      )
+    }
     try {
       await setDiscoveryState(posting.id, { hidden: true })
-      toggleSelect(posting, false)
-      if (search.status !== 'hidden') {
-        setPage((current) =>
-          current ? { ...current, total: Math.max(0, current.total - 1), items: current.items.filter((p) => p.id !== posting.id) } : current,
-        )
-      } else {
-        applyState(posting.id, { ...posting.state, hidden: true, statuses: [...posting.state.statuses, 'hidden'] })
-      }
       toast.success('Hidden. Find it again under Hidden.')
     } catch (reason) {
+      setPage(before)
       toast.error(errorMessage(reason))
-    } finally {
-      setBusyFor(posting.id, null)
     }
   }
 
@@ -670,6 +692,7 @@ export default function JobDiscoveryPage() {
                 onEmail={() => void emailPosting(posting).then(() => toggleSelect(posting, false))}
                 onToggleSave={() => void toggleSave(posting)}
                 onHide={() => void hide(posting)}
+                onFindContact={() => setContactsFor(posting)}
               />
             ))}
           </div>
@@ -683,6 +706,12 @@ export default function JobDiscoveryPage() {
           )}
         </section>
       </div>
+
+      <ContactsSheet
+        posting={contactsFor}
+        onClose={() => setContactsFor(null)}
+        onEmail={(posting, email) => void emailPosting(posting, false, email)}
+      />
 
       <PostingDetail
         open={detailId !== null}
