@@ -39,7 +39,7 @@ RETRY_BACKOFF = {
     "http_error": timedelta(hours=12),
     "unsupported": timedelta(days=30),
 }
-UPSERT_CHUNK = 200
+UPSERT_CHUNK = 50  # rows per write: 200 rows with long descriptions can pass the 10 s database timeout
 
 
 @dataclass

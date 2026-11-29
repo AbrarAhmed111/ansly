@@ -413,6 +413,9 @@ async def _run_refresh(run_id: str, board_ids: List[str], user_token: str) -> No
                 except SupabaseError as e:  # One board's database error must not stop the others.
                     logger.error(f"Job discovery could not store board {board['id']}: {e}")
                     result = ingest.BoardRefreshResult(board_id=board["id"], ok=False, error_code="store_failed")
+                except Exception as e:  # Nor may any other surprise from one source.
+                    logger.exception(f"Job discovery failed on board {board['id']}: {e}")
+                    result = ingest.BoardRefreshResult(board_id=board["id"], ok=False, error_code="unexpected")
             async with lock:
                 totals["boards_checked"] += 1
                 totals["discovered_count"] += result.created
@@ -426,9 +429,12 @@ async def _run_refresh(run_id: str, board_ids: List[str], user_token: str) -> No
 
         await asyncio.gather(*(one(b) for b in chosen))
         # Then open the least recently checked feed postings and close any whose page is gone.
-        sweep = await ingest.sweep_liveness(service, client)
-        totals["expired_count"] += sweep["closed"]
-        summary["liveness"] = sweep
+        try:
+            sweep = await ingest.sweep_liveness(service, client)
+            totals["expired_count"] += sweep["closed"]
+            summary["liveness"] = sweep
+        except Exception as e:  # The sweep is a bonus; the sources it follows are already stored.
+            logger.exception(f"Job discovery liveness sweep failed: {e}")
         await save("completed", completed_at=_now_iso())
     except Exception as e:  # The run row must end in a terminal state even when something unexpected fails.
         logger.exception(f"Job discovery run {run_id} failed: {e}")

@@ -730,3 +730,41 @@ async def test_refresh_reuses_a_live_run(api):
     async with await _client() as client:
         response = await client.post("/api/v1/jobs/discovery/refresh", json={})
     assert response.json()["id"] == "11111111-2222-3333-4444-555555555555"
+
+
+async def test_a_source_that_raises_does_not_stop_the_run(monkeypatch):
+    from src.app.api.routes import job_discovery as routes
+
+    boards = [_board("b1"), _board("b2", key="beta")]
+    saved = []
+
+    class FakeService(FakeRest):
+        pass
+
+    service = FakeService({"job_boards": boards, "job_postings": []})
+    user = FakeRest({"job_discovery_runs": [{"id": "r1", "status": "running"}]})
+
+    def fake_rest(settings, token):
+        return user if token == "user-token" else service
+
+    async def refresh(rest, board, client):
+        if board["id"] == "b1":
+            raise httpx.ReadTimeout("database write took too long")
+        return ingest.BoardRefreshResult(board_id=board["id"], ok=True, created=3)
+
+    async def sweep(rest, client, limit=80, concurrency=6):
+        return {"checked": 0, "closed": 0, "unknown": 0}
+
+    monkeypatch.setattr(routes, "SupabaseRest", fake_rest)
+    monkeypatch.setattr(routes.ingest, "refresh_board", refresh)
+    monkeypatch.setattr(routes.ingest, "sweep_liveness", sweep)
+    monkeypatch.setattr(routes.ingest, "due_boards", lambda rest, limit: _async(boards))
+    await routes._run_refresh("r1", [], "user-token")
+    run = user.tables["job_discovery_runs"][0]
+    assert run["status"] == "completed"
+    assert run["boards_checked"] == 2 and run["discovered_count"] == 3 and run["errors_count"] == 1
+    assert saved == []
+
+
+async def _async(value):
+    return value
