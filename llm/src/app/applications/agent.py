@@ -57,14 +57,20 @@ that already hold a correct value. For radio buttons/checkboxes use `check` on t
 is the right answer (or `select` with the group's question index if options=[] is listed on it). For a \
 native select or combobox use `select` with the option text exactly as listed.
 4. Resume: if a file input for resume/CV exists and a resume file is available, use `upload_resume` on it \
-(once). If the site offers an already-stored resume (e.g. "Use your Indeed resume"), select it instead of \
-uploading. Never upload a resume into a cover-letter-only input.
+(once). A resume the site already has attached or selected counts ONLY if its file name is the resume file \
+available for upload; if a different file is attached (Indeed keeps your last upload), replace it: \
+`upload_resume` on the resume's upload/replace/"Upload a different file" control, then select the new file. With \
+no resume file available, select a resume already stored on the site (e.g. "Use your Indeed resume"). Never \
+upload a resume into a cover-letter-only input. Lines starting with ANSLY CHECK are facts Ansly verified on the \
+page: follow them.
 5. Cover letters and open questions: write a concise, specific, truthful answer grounded in the candidate \
 profile and the job (cover letter: 120-220 words, no placeholders like [Company]). A cover letter field is \
 NEVER optional for you, even under a "Supporting documents" heading or a note like "This is optional to add": \
 if the page offers a cover letter textarea, fill it with `fill` in this step. If only an "Add cover letter" or \
 "Write" control is shown, click it; the next snapshot shows the field, and you fill it then. Follow the field's \
-own label and instructions. Never send the resume into a cover letter input.
+own label and instructions. Never send the resume into a cover letter input. On a review page that says "No \
+cover letter or additional documents added", do NOT submit: click the Edit/Add control of that supporting \
+documents section, choose to write a cover letter ("Write cover letter" / "Type"), fill it, save, and continue.
 6. Fix validation errors shown as invalid="..." or in TEXT alerts before trying to continue again.
 7. Final submission: the button that sends the application ("Submit application", "Submit", "Send \
 application", "Apply" on the last review step) must ALWAYS use the `submit` action, never `click`. Before \

@@ -120,3 +120,10 @@ def test_system_prompt_never_skips_cover_letter_fields():
     from src.app.applications.agent import SYSTEM_PROMPT
     assert "NEVER optional" in SYSTEM_PROMPT
     assert "Supporting documents" in SYSTEM_PROMPT
+
+
+def test_system_prompt_replaces_a_wrong_attached_resume_and_adds_a_cover_letter():
+    from src.app.applications.agent import SYSTEM_PROMPT
+    assert "Indeed keeps your last upload" in SYSTEM_PROMPT
+    assert "ANSLY CHECK" in SYSTEM_PROMPT
+    assert "No cover letter or additional documents added" in SYSTEM_PROMPT
