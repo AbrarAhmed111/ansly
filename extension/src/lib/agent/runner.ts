@@ -10,8 +10,9 @@
 
 import type { AgentHistoryItem, AgentPhase, AgentStepRequest, AgentStepResponse, ApplicationAgentMode } from '@ansly/types'
 import { detectCaptcha } from '../apply/interventions'
+import { checkAttachedResume, coverLetterMissing, findSupportingDocumentsControl, pageCheckNotes } from '../apply/page-checks'
 import type { Result } from '../messages'
-import { describeAction, executeActions, realClick, waitForSettle, type StepOutcome } from './execute'
+import { describeAction, elementLabel, executeActions, realClick, waitForSettle, type StepOutcome } from './execute'
 import { snapshotPage, type PageSnapshot } from './snapshot'
 
 export const MAX_AGENT_STEPS = 45
@@ -28,6 +29,10 @@ export interface AgentRun {
   submitAllowed: boolean
   resume: { id: string; name: string; fileName: string } | null
   resumeUploads: number
+  /** Times Ansly replaced a wrong resume the site had attached (optional: runs saved before this existed). */
+  resumeSwaps?: number
+  /** Times a submit was held because the page said no cover letter was added. */
+  coverLetterHolds?: number
   step: number
   history: AgentHistoryItem[]
   notes: string[]
@@ -208,7 +213,14 @@ export class AgentRunner {
           break
         }
 
+        if (await this.replaceWrongResume()) {
+          await settle(doc)
+          continue
+        }
+
         const snapshot = snapshotPage(doc, { ignore: this.deps.ignore, starred: this.deps.starred?.() ?? [] })
+        const notes = pageCheckNotes(doc, this.run.resume?.fileName)
+        if (notes.length) snapshot.text = [...notes, snapshot.text].join('\n')
         const fingerprints = [...this.run.fingerprints, snapshot.fingerprint].slice(-STUCK_REPEATS)
         if (fingerprints.length === STUCK_REPEATS && fingerprints.every((f) => f === snapshot.fingerprint)) {
           await this.update({ fingerprints: [] })
@@ -258,6 +270,31 @@ export class AgentRunner {
     }
   }
 
+  /**
+   * The site already has a different resume attached (Indeed keeps the last upload): attach the one chosen for
+   * this job. Once per run, so a site that keeps showing its own file can't loop. Returns whether it acted.
+   */
+  private async replaceWrongResume(): Promise<boolean> {
+    if (!this.run.resume || (this.run.resumeSwaps ?? 0) >= 1) return false
+    const check = checkAttachedResume(this.deps.doc, this.run.resume.fileName)
+    if (check.kind !== 'mismatch' || !check.input) return false
+    await this.update({ activity: `Replacing ${check.shown[0]} with ${this.run.resume.fileName}` }, false)
+    const result = await this.deps.uploadResume(this.run, check.input)
+    const item: AgentHistoryItem = {
+      step: this.run.step,
+      url: (this.deps.doc.defaultView?.location.href ?? '').slice(0, 500),
+      status: 'Attaching the resume chosen for this job',
+      actions: [`upload_resume (Ansly check: the page had "${check.shown[0]}" attached, not "${this.run.resume.fileName}")`],
+      results: [`upload_resume: ${result}`],
+    }
+    await this.update({
+      resumeSwaps: (this.run.resumeSwaps ?? 0) + 1,
+      resumeUploads: this.run.resumeUploads + (result.includes('✓') ? 1 : 0),
+      history: [...this.run.history, item].slice(-30),
+    })
+    return true
+  }
+
   /** Returns whether the loop continues. */
   private async handle(outcome: StepOutcome): Promise<boolean> {
     switch (outcome.kind) {
@@ -282,6 +319,20 @@ export class AgentRunner {
         this.deps.navigate(outcome.url)
         return false
       case 'submit':
+        // The page says no cover letter was added: write one before submitting (twice at most, then let it go).
+        if (coverLetterMissing(this.deps.doc) && (this.run.coverLetterHolds ?? 0) < 2) {
+          this.run = { ...this.run, coverLetterHolds: (this.run.coverLetterHolds ?? 0) + 1 }
+          const control = findSupportingDocumentsControl(this.deps.doc)
+          if (control) {
+            this.recordResult(`Ansly check: no cover letter added yet; held the submit and clicked "${elementLabel(control)}" to write one`)
+            await this.update({ phase: 'filling', activity: 'Adding a cover letter' })
+            realClick(control)
+          } else {
+            this.recordResult('Ansly check: no cover letter added yet; submit held ✗ (open the cover letter section and write one first)')
+            await this.update({ phase: 'filling', activity: 'Adding a cover letter' })
+          }
+          return true
+        }
         if (this.run.submitAllowed) {
           this.recordResult(`clicked "${outcome.label}" to submit`)
           await this.update({ phase: 'submitting', activity: 'Submitting your application' })
