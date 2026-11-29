@@ -2,7 +2,7 @@
 
 import { clsx } from 'clsx'
 import type { DiscoveryBoard, DiscoveryPage, DiscoveryPosting, DiscoveryPostingDetail, DiscoveryProfile, DiscoveryRun, DiscoveryState } from '@ansly/types'
-import { Columns2, Columns3, LayoutGrid, List, MailCheck, RefreshCw, Search, Send, SlidersHorizontal, X } from 'lucide-react'
+import { ArrowUp, Columns2, Columns3, LayoutGrid, List, MailCheck, RefreshCw, Search, Send, SlidersHorizontal, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import toast from 'react-hot-toast'
 import { useConfirm } from '@/components/dialog'
@@ -119,6 +119,7 @@ export default function JobDiscoveryPage() {
     return detail.description
   }, [])
   const requestSeq = useRef(0)
+  const runCountRef = useRef(0) // the running search's discovered_count, for the "new jobs" button
 
   const running = run?.status === 'running'
 
@@ -130,10 +131,19 @@ export default function JobDiscoveryPage() {
     }
   }, [])
 
+  // Jobs the running search stored since the list was last loaded. Shown as a button, never forced into the list,
+  // so nothing moves under the user while they read, save or apply.
+  const [freshCount, setFreshCount] = useState(0)
+  const listedAt = useRef(0) // run.discovered_count when the list was last loaded
+
   const loadList = useCallback(async (state: JobSearchState, offset: number) => {
     const seq = ++requestSeq.current
     setLoading(true)
     setLoadError(null)
+    if (offset === 0) {
+      listedAt.current = runCountRef.current
+      setFreshCount(0)
+    }
     try {
       const next = await listDiscoveryPostings(toFilters(state, { limit: PAGE_SIZE, offset }))
       if (seq !== requestSeq.current) return
@@ -211,8 +221,8 @@ export default function JobDiscoveryPage() {
     return () => window.clearTimeout(timer)
   }, [search, profileLoaded, loadList])
 
-  // While a refresh runs, jobs arrive source by source: poll the run, and whenever it has stored more, reload the
-  // first page so new jobs show up right away. Pages the user loaded with "Show more" are left alone.
+  // While a refresh runs, jobs arrive source by source. Poll the run; the list itself only reloads when it is empty
+  // (first visit). Otherwise a "Show N new jobs" button appears and the user decides when to see them.
   const searchRef = useRef(search)
   searchRef.current = search
   const itemCountRef = useRef(0)
@@ -234,14 +244,16 @@ export default function JobDiscoveryPage() {
           return
         }
         setRun(latest)
+        runCountRef.current = latest.discovered_count
         if (latest.boards_checked !== seen) {
           seen = latest.boards_checked
-          if (itemCountRef.current <= PAGE_SIZE) void loadList(searchRef.current, 0)
+          if (itemCountRef.current === 0) void loadList(searchRef.current, 0)
+          else setFreshCount(Math.max(0, latest.discovered_count - listedAt.current))
         }
         if (latest.status !== 'running') {
           window.clearInterval(timer)
           void loadBoards()
-          void loadList(searchRef.current, 0)
+          if (itemCountRef.current === 0) void loadList(searchRef.current, 0)
           const found = latest.discovered_count
           if (latest.status === 'failed') toast.error('The refresh stopped early. Jobs found so far are shown.')
           else toast.success(found ? `${found.toLocaleString()} new job${found === 1 ? '' : 's'} found.` : 'No new jobs since the last refresh.')
@@ -628,8 +640,20 @@ export default function JobDiscoveryPage() {
             />
           )}
 
+          {freshCount > 0 && (
+            <div className="sticky top-4 z-10 flex justify-center">
+              <Button size="sm" icon={ArrowUp} className="shadow-lg"
+                onClick={() => {
+                  window.scrollTo({ top: 0, behavior: 'smooth' })
+                  void loadList(search, 0)
+                }}>
+                {freshCount.toLocaleString()} new job{freshCount === 1 ? '' : 's'} found · Show
+              </Button>
+            </div>
+          )}
+
           <div
-            className={clsx('grid gap-4 transition-opacity', GRID_CLASSES[view.columns], loading && items.length > 0 && 'opacity-60')}
+            className={clsx('grid gap-4 transition-opacity', GRID_CLASSES[view.columns], loading && items.length > 0 && 'opacity-80')}
             aria-busy={loading}
           >
             {items.map((posting) => (
