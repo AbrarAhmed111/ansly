@@ -18,6 +18,7 @@ import httpx
 from src.app.db.rest import SupabaseRest
 from src.app.discovery import liveness, signals
 from src.app.discovery.adapters import AdapterError, Posting, adapter_for
+from src.app.discovery.contacts.domain import website_from
 from src.app.discovery.matching import stack_terms_in
 
 STALE_FEED_AFTER = timedelta(days=30)
@@ -102,6 +103,7 @@ def posting_row(board: Dict[str, Any], posting: Posting, now: datetime, first_se
         "description": posting.description[:STORED_DESCRIPTION_CHARS],
         "stack_terms": sorted(stack_terms_in(f"{posting.title}\n{posting.description}")),
         "description_snippet": snippet(posting.description),
+        "company_website": website_from(company, [posting.canonical_url, posting.application_url], posting.description),
         "contact_emails": signals.listed_contacts(posting.description),
         "published_at": posting.published_at,
         "source_updated_at": posting.source_updated_at,
