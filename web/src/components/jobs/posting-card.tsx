@@ -54,7 +54,7 @@ function Description({ snippet, load }: { snippet: string | null; load: () => Pr
           {full || 'The source did not include a description.'}
         </p>
       ) : (
-        <p>{snippet}</p>
+        <p className="line-clamp-3">{snippet}</p>
       )}
       <button type="button" onClick={() => void toggle()} disabled={loading}
         className="mt-1 inline-flex items-center gap-1.5 text-caption font-medium text-accent hover:underline">
