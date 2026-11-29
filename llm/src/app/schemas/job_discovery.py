@@ -128,6 +128,7 @@ class PostingOut(BaseModel):
     canonical_url: str
     application_url: Optional[str] = None
     snippet: Optional[str] = None
+    company_website: Optional[str] = None
     contacts: List[ContactOut]
     score: int
     match_category: str

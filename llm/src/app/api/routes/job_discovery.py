@@ -166,7 +166,7 @@ def _posting_out(posting: Dict[str, Any], flags: Dict[str, Any], fit: Any) -> Po
         published_at=posting.get("published_at"), first_seen_at=posting["first_seen_at"],
         last_seen_at=posting["last_seen_at"], listing_status=posting["listing_status"],
         canonical_url=posting["canonical_url"], application_url=posting.get("application_url"),
-        snippet=posting.get("description_snippet"),
+        snippet=posting.get("description_snippet"), company_website=posting.get("company_website"),
         contacts=_contacts(posting), score=fit.score, match_category=fit.category,
         matched_skills=fit.matched_skills, missing_skills=fit.missing_skills, reason=fit.reason,
         state=_state_out(flags, statuses),
@@ -227,7 +227,7 @@ def _db_filters(criteria: Optional[SearchCriteria]) -> Dict[str, str]:
 LIST_COLUMNS = (
     "id,board_id,canonical_url,application_url,title,company_name,location,work_mode,regions,visa_status,"
     "employment_type,department,contact_emails,published_at,first_seen_at,last_seen_at,listing_status,dedupe_key,"
-    "stack_terms,description_snippet,job_boards!inner(provider,is_enabled,verification_status,source_kind)"
+    "stack_terms,description_snippet,company_website,job_boards!inner(provider,is_enabled,verification_status,source_kind)"
 )
 # Shared posting rows per filter set, for a few seconds: "Show more" and quick filter changes reuse them, while
 # a running refresh still shows new jobs within moments. Rows are public listings; user state is applied per request.
