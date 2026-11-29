@@ -768,3 +768,17 @@ async def test_a_source_that_raises_does_not_stop_the_run(monkeypatch):
 
 async def _async(value):
     return value
+
+
+async def test_browsers_may_send_put_to_discovery_endpoints():
+    """Save as my defaults, Save, Hide and outreach results use PUT; the CORS preflight must allow it."""
+    from src.app.core.config import get_settings
+
+    origin = get_settings().ALLOWED_ORIGINS.split(",")[0].strip()
+    async with await _client() as client:
+        response = await client.options("/api/v1/jobs/discovery/profile", headers={
+            "Origin": origin, "Access-Control-Request-Method": "PUT",
+            "Access-Control-Request-Headers": "authorization,content-type",
+        })
+    assert response.status_code == 200
+    assert "PUT" in response.headers["access-control-allow-methods"]
