@@ -66,6 +66,8 @@ function useView() {
     try {
       const saved = JSON.parse(window.localStorage.getItem(VIEW_KEY) ?? 'null')
       if (saved && typeof saved.filtersOpen === 'boolean' && ['1', '2', '3', '4'].includes(saved.columns)) setView(saved)
+      // No saved choice on a small screen: start with the jobs, not a full page of filters.
+      else if (window.matchMedia('(max-width: 1023px)').matches) setView((current) => ({ ...current, filtersOpen: false }))
     } catch {
       // A bad saved value falls back to the default view.
     }
@@ -463,6 +465,19 @@ export default function JobDiscoveryPage() {
   }))
   const items = page?.items ?? []
   const hasMore = page ? items.length < page.total : false
+
+  // Load the next page on its own when the "Show more" row scrolls into view; the button stays for keyboards.
+  const moreRef = useRef<HTMLDivElement | null>(null)
+  const nextOffset = items.length
+  useEffect(() => {
+    const target = moreRef.current
+    if (!target || !hasMore || loading) return
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) void loadList(search, nextOffset)
+    }, { rootMargin: '600px 0px' })
+    observer.observe(target)
+    return () => observer.disconnect()
+  }, [hasMore, loading, nextOffset, search, loadList])
   const emailable = items.filter(canBulkEmail)
   const allShownSelected = emailable.length > 0 && emailable.every((p) => selected.has(p.id))
 
@@ -613,7 +628,10 @@ export default function JobDiscoveryPage() {
             />
           )}
 
-          <div className={clsx('grid gap-4', GRID_CLASSES[view.columns])}>
+          <div
+            className={clsx('grid gap-4 transition-opacity', GRID_CLASSES[view.columns], loading && items.length > 0 && 'opacity-60')}
+            aria-busy={loading}
+          >
             {items.map((posting) => (
               <PostingCard
                 key={posting.id}
@@ -633,9 +651,9 @@ export default function JobDiscoveryPage() {
           </div>
 
           {hasMore && (
-            <div className="flex justify-center">
+            <div ref={moreRef} className="flex justify-center">
               <Button variant="secondary" loading={loading} onClick={() => void loadList(search, items.length)}>
-                Show more
+                Show more ({(page!.total - items.length).toLocaleString()} left)
               </Button>
             </div>
           )}
