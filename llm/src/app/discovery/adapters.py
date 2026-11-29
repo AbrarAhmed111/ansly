@@ -453,72 +453,6 @@ class ArbeitnowAdapter(_Base):
         return postings
 
 
-class WeWorkRemotelyAdapter(_Base):
-    """We Work Remotely RSS: one feed per category; titles read "Company: Role"."""
-
-    provider = "weworkremotely"
-    complete_listing = False
-    feeds = [
-        "https://weworkremotely.com/remote-jobs.rss",
-        "https://weworkremotely.com/categories/remote-programming-jobs.rss",
-        "https://weworkremotely.com/categories/remote-full-stack-programming-jobs.rss",
-        "https://weworkremotely.com/categories/remote-back-end-programming-jobs.rss",
-        "https://weworkremotely.com/categories/remote-front-end-programming-jobs.rss",
-        "https://weworkremotely.com/categories/remote-devops-sysadmin-jobs.rss",
-        "https://weworkremotely.com/categories/remote-design-jobs.rss",
-        "https://weworkremotely.com/categories/remote-product-jobs.rss",
-        "https://weworkremotely.com/categories/remote-customer-support-jobs.rss",
-        "https://weworkremotely.com/categories/remote-sales-and-marketing-jobs.rss",
-        "https://weworkremotely.com/categories/all-other-remote-jobs.rss",
-    ]
-
-    async def _rss(self, client: httpx.AsyncClient, url: str) -> str:
-        try:
-            response = await client.get(url, follow_redirects=True, headers={"User-Agent": USER_AGENT})
-        except httpx.HTTPError as e:
-            raise AdapterError("network", "The job feed could not be reached.") from e
-        if response.status_code == 429:
-            raise AdapterError("rate_limited", "The job feed asked us to slow down. Try again later.")
-        if response.status_code != 200:
-            raise AdapterError("upstream_error", "The job feed is unavailable right now.")
-        return response.text
-
-    async def fetch(self, client: httpx.AsyncClient, board_key: str) -> List[Posting]:
-        from xml.etree import ElementTree
-
-        postings: Dict[str, Posting] = {}
-        for url in self.feeds:
-            try:
-                root = ElementTree.fromstring(await self._rss(client, url))
-            except ElementTree.ParseError as e:
-                raise AdapterError("malformed", "The job feed returned data Ansly cannot read.") from e
-            for item in root.iter("item"):
-                link = _https(item.findtext("link"))
-                raw_title = (item.findtext("title") or "").strip()
-                if not link or not raw_title:
-                    continue
-                company, _, role = raw_title.partition(": ")
-                if not role:
-                    company, role = "", raw_title
-                pub = item.findtext("pubDate")
-                published = None
-                if pub:
-                    try:
-                        from email.utils import parsedate_to_datetime
-                        published = parsedate_to_datetime(pub).astimezone(timezone.utc).isoformat()
-                    except (TypeError, ValueError):
-                        published = None
-                postings[link] = Posting(
-                    provider=self.provider, external_id=(item.findtext("guid") or link)[:200], canonical_url=link,
-                    application_url=link, title=_text(role, 300) or "Untitled role",
-                    location=_text(item.findtext("region")) or "Remote",
-                    description=html_to_text(item.findtext("description")),
-                    employment_type=_text(item.findtext("type"), 100), department=_text(item.findtext("category"), 200),
-                    work_mode_hint="remote", published_at=published, company_name=_text(company),
-                )
-        return list(postings.values())
-
-
 class WorkingNomadsAdapter(_Base):
     """Working Nomads public JSON: GET workingnomads.com/api/exposed_jobs/ (current remote jobs)."""
 
@@ -655,7 +589,6 @@ ADAPTERS: Dict[str, _Base] = {
     "himalayas": HimalayasAdapter(),
     "jobicy": JobicyAdapter(),
     "arbeitnow": ArbeitnowAdapter(),
-    "weworkremotely": WeWorkRemotelyAdapter(),
     "workingnomads": WorkingNomadsAdapter(),
     "hackernews": HackerNewsAdapter(),
     "getonboard": GetOnBoardAdapter(),
@@ -664,7 +597,7 @@ ADAPTERS: Dict[str, _Base] = {
 # Display names, for crediting the source on every posting.
 SOURCE_NAMES = {
     "greenhouse": "Greenhouse", "lever": "Lever", "ashby": "Ashby", "remoteok": "Remote OK", "remotive": "Remotive",
-    "himalayas": "Himalayas", "jobicy": "Jobicy", "arbeitnow": "Arbeitnow", "weworkremotely": "We Work Remotely",
+    "himalayas": "Himalayas", "jobicy": "Jobicy", "arbeitnow": "Arbeitnow",
     "workingnomads": "Working Nomads", "hackernews": "Hacker News", "getonboard": "GetOnBoard",
 }
 
