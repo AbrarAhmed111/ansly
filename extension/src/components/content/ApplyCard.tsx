@@ -143,7 +143,10 @@ export function ApplyCard({
       },
       uploadResume: async (current, input) => {
         if (!current.resume) return 'no resume file is available to upload ✗ (choose a resume the site already has, or ask the user)'
-        if ([...(input.files ?? [])].some((file) => file.name === current.resume!.fileName)) return 'resume already attached ✓'
+        // Every location version shares one name, so a same-named file only counts once Ansly attached it this run.
+        if (current.resumeUploads > 0 && [...(input.files ?? [])].some((file) => file.name === current.resume!.fileName)) {
+          return 'resume already attached ✓'
+        }
         const download = await send('downloadRoleResume', { id: current.resume.id })
         if (!download.ok) return `could not download ${current.resume.fileName}: ${download.error.message} ✗`
         try {

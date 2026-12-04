@@ -76,16 +76,29 @@ export type ResumeCheck =
   | { kind: 'matches'; shown: string }
   /** Another file is attached; ours is not offered. */
   | { kind: 'mismatch'; shown: string[]; input: HTMLInputElement | null }
+  /**
+   * A file with the chosen name is on the page, but Ansly has not uploaded it in this run. Every location version
+   * of a role shares one employer-facing name, so it may be another version (e.g. the default Indeed kept from an
+   * earlier application): replace it.
+   */
+  | { kind: 'unverified'; shown: string[]; input: HTMLInputElement | null }
 
-/** On a resume step: is the attached resume the one Ansly chose? */
-export function checkAttachedResume(doc: Document, expected: string | null | undefined): ResumeCheck {
+/**
+ * On a resume step: is the attached resume the one Ansly chose? `uploaded` says whether Ansly has attached the
+ * chosen file during this run; until it has, a same-named file is not trusted.
+ */
+export function checkAttachedResume(
+  doc: Document,
+  expected: string | null | undefined,
+  uploaded = true,
+): ResumeCheck {
   if (!expected) return { kind: 'none' }
   const onResumeStep = isIndeedResumeSelectionStep(doc) || RESUME_PAGE.test(pageText(doc).slice(0, 4000))
   if (!onResumeStep) return { kind: 'none' }
   const shown = shownResumeFiles(doc).filter((name) => !/cover/i.test(name))
   if (shown.length === 0) return { kind: 'none' }
   const match = shown.find((name) => sameResumeFile(name, expected))
-  if (match) return { kind: 'matches', shown: match }
+  if (match) return uploaded ? { kind: 'matches', shown: match } : { kind: 'unverified', shown, input: findResumeInputs(doc)[0] ?? null }
   return { kind: 'mismatch', shown, input: findResumeInputs(doc)[0] ?? null }
 }
 
@@ -137,10 +150,16 @@ export function findSupportingDocumentsControl(doc: Document): HTMLElement | nul
 }
 
 /** Notes added to the snapshot so the planner sees what Ansly checked. */
-export function pageCheckNotes(doc: Document, expectedResume: string | null | undefined): string[] {
+export function pageCheckNotes(doc: Document, expectedResume: string | null | undefined, uploaded = true): string[] {
   const notes: string[] = []
-  const resume = checkAttachedResume(doc, expectedResume)
-  if (resume.kind === 'mismatch') {
+  const resume = checkAttachedResume(doc, expectedResume, uploaded)
+  if (resume.kind === 'unverified') {
+    notes.push(
+      `ANSLY CHECK: a file named "${expectedResume}" is on this page, but Ansly has not uploaded the resume chosen for ` +
+        'this job yet; that file may be an older or different version with the same name. Replace it: use ' +
+        'upload_resume on the resume upload/replace control, then make sure the new file is the selected one.',
+    )
+  } else if (resume.kind === 'mismatch') {
     notes.push(
       `ANSLY CHECK: the resume on this page (${resume.shown.slice(0, 3).map((n) => `"${n}"`).join(', ')}) is NOT the ` +
         `resume chosen for this job ("${expectedResume}"). Replace it: use upload_resume on the resume upload/replace ` +

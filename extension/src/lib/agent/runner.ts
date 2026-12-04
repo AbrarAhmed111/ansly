@@ -243,7 +243,7 @@ export class AgentRunner {
         }
 
         const snapshot = snapshotPage(doc, { ignore: this.deps.ignore, starred: this.deps.starred?.() ?? [] })
-        const notes = pageCheckNotes(doc, this.run.resume?.fileName)
+        const notes = pageCheckNotes(doc, this.run.resume?.fileName, this.run.resumeUploads > 0)
         if (notes.length) snapshot.text = [...notes, snapshot.text].join('\n')
         const fingerprints = [...this.run.fingerprints, snapshot.fingerprint].slice(-STUCK_REPEATS)
         if (fingerprints.length === STUCK_REPEATS && fingerprints.every((f) => f === snapshot.fingerprint)) {
@@ -300,15 +300,19 @@ export class AgentRunner {
    */
   private async replaceWrongResume(): Promise<boolean> {
     if (!this.run.resume || (this.run.resumeSwaps ?? 0) >= 1) return false
-    const check = checkAttachedResume(this.deps.doc, this.run.resume.fileName)
-    if (check.kind !== 'mismatch' || !check.input) return false
-    await this.update({ activity: `Replacing ${check.shown[0]} with ${this.run.resume.fileName}` }, false)
+    const check = checkAttachedResume(this.deps.doc, this.run.resume.fileName, this.run.resumeUploads > 0)
+    if ((check.kind !== 'mismatch' && check.kind !== 'unverified') || !check.input) return false
+    await this.update({ activity: `Replacing ${check.shown[0]} with the resume chosen for this job` }, false)
     const result = await this.deps.uploadResume(this.run, check.input)
     const item: AgentHistoryItem = {
       step: this.run.step,
       url: (this.deps.doc.defaultView?.location.href ?? '').slice(0, 500),
       status: 'Attaching the resume chosen for this job',
-      actions: [`upload_resume (Ansly check: the page had "${check.shown[0]}" attached, not "${this.run.resume.fileName}")`],
+      actions: [
+        check.kind === 'unverified'
+          ? `upload_resume (Ansly check: "${check.shown[0]}" on the page was not uploaded in this run; it may be another version)`
+          : `upload_resume (Ansly check: the page had "${check.shown[0]}" attached, not "${this.run.resume.fileName}")`,
+      ],
       results: [`upload_resume: ${result}`],
     }
     await this.update({

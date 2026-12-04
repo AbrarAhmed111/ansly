@@ -58,6 +58,16 @@ describe('checkAttachedResume', () => {
     expect(checkAttachedResume(document, 'Saim_Resume_Backend.pdf').kind).toBe('matches')
   })
 
+  it('does not trust a same-named file until Ansly uploaded the chosen version this run', () => {
+    // Every location version shares one employer-facing name: Indeed's kept upload may be the default version.
+    document.body.innerHTML = INDEED_RESUME_STEP.replace('Old_Generic_Resume.pdf', 'Saim_Resume_Backend.pdf')
+    const check = checkAttachedResume(document, 'Saim_Resume_Backend.pdf', false)
+    expect(check.kind).toBe('unverified')
+    if (check.kind === 'unverified') expect(check.input).toBe(document.querySelector('input[type=file]'))
+    expect(pageCheckNotes(document, 'Saim_Resume_Backend.pdf', false)[0]).toContain('Replace it')
+    expect(checkAttachedResume(document, 'Saim_Resume_Backend.pdf', true).kind).toBe('matches')
+  })
+
   it('does nothing without a chosen resume or without a shown file', () => {
     document.body.innerHTML = INDEED_RESUME_STEP
     expect(checkAttachedResume(document, null).kind).toBe('none')
@@ -119,6 +129,22 @@ describe('AgentRunner page checks', () => {
     // The page still shows the old file in this test: the planner is told, and no second swap happens.
     expect(step).toHaveBeenCalledTimes(1)
     expect(step.mock.calls[0]![0].snapshot).toContain('ANSLY CHECK')
+  })
+
+  it('uploads the chosen city version over a same-named file the site kept from before', async () => {
+    document.body.innerHTML = INDEED_RESUME_STEP.replace('Old_Generic_Resume.pdf', 'Saim_Resume_Backend.pdf')
+    const step = vi.fn().mockResolvedValue({
+      ok: true,
+      data: { thought: '', status: 'Paused', phase: 'blocked', actions: [{ type: 'ask_user', question: 'stop here', reason: 'test' }] },
+    })
+    const d = deps({ step })
+    const runner = new AgentRunner(d, newRun({ id: 'run-city', job, mode: 'normal', submitAllowed: false, resume }))
+    await runner.start()
+
+    expect(d.uploadResume).toHaveBeenCalledTimes(1)
+    expect(runner.run.resumeUploads).toBe(1)
+    // After the upload the same name is trusted: the planner is told it is the chosen file.
+    expect(step.mock.calls[0]![0].snapshot).toContain('the chosen resume "Saim_Resume_Backend.pdf" is on this page')
   })
 
   it('holds the submit and opens supporting documents when no cover letter was added', async () => {
