@@ -14,3 +14,16 @@ search:
   formats:
     - html
     - json
+
+outgoing:
+  # SearXNG's default is 3 s; slow links time every engine out. Ansly's own client waits 20 s per query.
+  request_timeout: 10.0
+  max_request_timeout: 15.0
+
+# Recent SearXNG enables only a couple of web engines by default; contact research needs more sources.
+# Merged by name into SearXNG's default engine list. Bing is left off: through SearXNG it returned unrelated pages.
+engines:
+  - name: google
+    disabled: false
+  - name: brave
+    disabled: false
