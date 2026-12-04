@@ -21,6 +21,7 @@ const APPLICATION_COMPANY = [
   '[class*="companyName" i]',
   '[class*="employer-name" i]',
 ]
+const APPLICATION_LOCATION = ['[data-testid*="location" i]', '[class*="job-location" i]', '[class*="jobLocation" i]']
 const APPLICATION_STEP_TITLE = /^(application|apply(?: now)?|apply for (?:this )?job|indeed apply|resume|resume selection|select a resume|tell us about yourself|about you|personal information|contact information|application questions|review(?: your application)?|complete your application|continue|step \d+(?: of \d+)?)$/i
 
 const TITLE = [
@@ -136,17 +137,43 @@ function applicationTitle(doc: Document): string {
   return 'Selected Indeed job'
 }
 
-function applicationCompany(doc: Document): string {
-  const company = first(doc, APPLICATION_COMPANY)
-  return /^indeed(?: apply)?$/i.test(company) ? '' : company
+/** SmartApply's header line under the job title: "Arpatech - Karachi" (company, then the job's location). */
+const COMPANY_AND_PLACE = /^(.{1,120}?)\s+[-–—·•|]\s+(.{2,120})$/
+
+/** Short visible text lines next to the application's job title (the title's siblings and its parent's). */
+function headerLines(doc: Document): string[] {
+  const title = APPLICATION_TITLE.map((selector) => doc.querySelector<HTMLElement>(selector)).find(Boolean)
+  if (!title) return []
+  const lines: string[] = []
+  for (const parent of [title.parentElement, title.parentElement?.parentElement]) {
+    for (const child of Array.from(parent?.children ?? [])) {
+      if (child === title || child.contains(title)) continue
+      const text = cleanText(visibleText(child as HTMLElement))
+      if (text && text.length <= 200) lines.push(text)
+    }
+  }
+  return lines
+}
+
+function applicationCompanyAndLocation(doc: Document): { company: string; location: string | null } {
+  const shown = first(doc, APPLICATION_COMPANY)
+  const named = /^indeed(?: apply)?$/i.test(shown) ? '' : shown
+  for (const line of [named, ...headerLines(doc)]) {
+    const parts = line && COMPANY_AND_PLACE.exec(line)
+    if (parts && (!named || line === named || line.startsWith(named))) {
+      return { company: parts[1]!.trim(), location: parts[2]!.trim() }
+    }
+  }
+  return { company: named, location: first(doc, APPLICATION_LOCATION) || null }
 }
 
 export function fromIndeedApplication(doc: Document, url: URL): DetectedJob | null {
   if (!isIndeedApplicationPage(url)) return null
+  const { company, location } = applicationCompanyAndLocation(doc)
   return {
     title: applicationTitle(doc),
-    company: applicationCompany(doc),
-    location: null,
+    company,
+    location,
     employmentType: null,
     description: '',
     source: 'indeed',

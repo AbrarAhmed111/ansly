@@ -38,6 +38,17 @@ function locationFor(extracted: ExtractResult, fallback: DetectedJob): string | 
   return value?.trim().slice(0, 300) || null
 }
 
+/**
+ * The text around the job title ("AI Engineer (Copilot) / Arpatech - Karachi" on Indeed's application pages), sent
+ * as the form location so the server can still find the job's city when the listing's own location field is missing.
+ */
+function headerLocationText(): string | null {
+  const title = document.querySelector<HTMLElement>('[data-testid*="job-title" i], [data-testid*="jobTitle" i], h1')
+  const header = title?.parentElement?.parentElement ?? title?.parentElement
+  const text = (header?.innerText || header?.textContent || '').replace(/\s+/g, ' ').trim()
+  return text && text.length <= 400 ? text.slice(0, 300) : null
+}
+
 /** The job as the agent should know it: the detected posting, else what this page says about itself. */
 function jobFor(extracted: ExtractResult, fallback: DetectedJob) {
   if (extracted.ok) {
@@ -276,6 +287,7 @@ export function ApplyCard({
         responsibilities: [],
         requirements: target.description,
         location: locationFor(extracted, job),
+        formLocation: headerLocationText(),
       })
       if (match.ok && match.data.resumeId && match.data.confidence !== 'none' && (match.data.confidence !== 'low' || mode === 'aggressive')) {
         const library = await send('getRoleResumes', null)

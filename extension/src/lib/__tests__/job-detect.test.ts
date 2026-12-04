@@ -87,6 +87,17 @@ describe('peekJob', () => {
       company: '',
     })
   })
+
+  it('reads the job location from the SmartApply header "Company - City"', () => {
+    const url = 'https://smartapply.indeed.com/beta/indeedapply/form/resume-selection-module'
+    const combined = load({ html: `<header><h1 data-testid="job-title">AI Engineer (Copilot)</h1>
+      <div data-testid="company-name">Arpatech - Karachi</div></header><h2>Select a resume</h2>` })
+    expect(peekJob(combined, url)).toMatchObject({ title: 'AI Engineer (Copilot)', company: 'Arpatech', location: 'Karachi' })
+
+    const sibling = load({ html: `<header><h1>AI Engineer (Copilot)</h1><div>Arpatech - Karachi</div></header>
+      <h2>Select a resume</h2>` })
+    expect(peekJob(sibling, url)).toMatchObject({ company: 'Arpatech', location: 'Karachi' })
+  })
 })
 
 describe('extractJob', () => {
