@@ -12,13 +12,14 @@ import type { AgentHistoryItem, AgentPhase, AgentStepRequest, AgentStepResponse,
 import { captchaBlocksSubmit, detectCaptchaGate } from '../apply/interventions'
 import { checkAttachedResume, coverLetterMissing, findSupportingDocumentsControl, pageCheckNotes } from '../apply/page-checks'
 import type { Result } from '../messages'
-import { describeAction, elementLabel, executeActions, realClick, waitForSettle, type StepOutcome } from './execute'
-import { snapshotPage, type PageSnapshot } from './snapshot'
+import { describeAction, elementLabel, executeActions, realClick, waitForSettle, type LogEntry, type StepOutcome } from './execute'
+import { formSummary, snapshotPage, type PageSnapshot } from './snapshot'
 
 export const MAX_AGENT_STEPS = 45
 const MAX_SNAPSHOT_CHARS = 70_000
 const STUCK_REPEATS = 4
 const MAX_COVER_LETTER_HOLDS = 3
+const MAX_LOG = 12
 /** How long Ansly waits for the user to complete a CAPTCHA before it stops watching (they can still submit). */
 const CAPTCHA_WATCH_MS = 15 * 60_000
 const CAPTCHA_POLL_MS = 1000
@@ -67,6 +68,8 @@ export interface AgentRun {
   step: number
   history: AgentHistoryItem[]
   notes: string[]
+  /** What Ansly did, in plain words, for the Apply card (optional: runs saved before this existed). */
+  log?: LogEntry[]
   status: AgentRunStatus
   phase: AgentPhase
   activity: string
@@ -173,6 +176,7 @@ export class AgentRunner {
     await this.update({ status: 'running', submitAllowed: true, pause: null, phase: 'submitting', activity: 'Submitting your application' })
     if (pending?.element.isConnected) {
       this.recordResult(`user approved; clicked "${pending.label}" to submit`)
+      this.logLines({ text: `Clicked “${pending.label}” to send the application`, ok: true })
       await this.deps.save(this.run)
       realClick(pending.element)
       await (this.deps.settle ?? ((doc) => waitForSettle(doc, 900, 8000)))(this.deps.doc)
@@ -191,6 +195,12 @@ export class AgentRunner {
       if (this.cancelled || this.run.status !== 'awaiting_submit' || this.pendingSubmit !== pending) return
       if (!captchaBlocksSubmit(this.deps.doc)) return this.approveSubmit()
     }
+  }
+
+  /** Adds lines to the user-facing activity list (kept in memory; saved with the next update). */
+  private logLines(...entries: LogEntry[]): void {
+    if (!entries.length) return
+    this.run = { ...this.run, log: [...(this.run.log ?? []), ...entries].slice(-MAX_LOG) }
   }
 
   private recordResult(result: string): void {
@@ -279,7 +289,7 @@ export class AgentRunner {
           }
           break
         }
-        await this.update({ fingerprints, activity: this.run.step === 0 ? 'Reading the page' : 'Thinking about the next step' }, false)
+        await this.update({ fingerprints, activity: checkingText(snapshot, this.run.step, captchaPending) }, false)
 
         const plan = await this.think(snapshot)
         if (!plan || this.cancelled) break
@@ -312,6 +322,7 @@ export class AgentRunner {
         const history = [...this.run.history]
         history[history.length - 1] = { ...item, results: executed.results.length ? executed.results : ['ok'] }
         this.run = { ...this.run, history }
+        this.logLines(...executed.log)
 
         if (!(await this.handle(executed.outcome))) break
         await this.deps.save(this.run)
@@ -343,6 +354,11 @@ export class AgentRunner {
       ],
       results: [`upload_resume: ${result}`],
     }
+    this.logLines(
+      result.includes('✓')
+        ? { text: `Replaced “${check.shown[0]}” with ${this.run.resume.fileName}, the resume chosen for this job`, ok: true }
+        : { text: `Could not replace “${check.shown[0]}” with ${this.run.resume.fileName}`, ok: false },
+    )
     await this.update({
       resumeSwaps: (this.run.resumeSwaps ?? 0) + 1,
       resumeUploads: this.run.resumeUploads + (result.includes('✓') ? 1 : 0),
@@ -381,10 +397,12 @@ export class AgentRunner {
           const control = findSupportingDocumentsControl(this.deps.doc)
           if (control) {
             this.recordResult(`Ansly check: no cover letter added yet; held the submit and clicked "${elementLabel(control)}" to write one`)
+            this.logLines({ text: `Held the submit: no cover letter yet, so Ansly opened “${elementLabel(control)}” to write one`, ok: null })
             await this.update({ phase: 'filling', activity: 'Adding a cover letter' })
             realClick(control)
           } else {
             this.recordResult('Ansly check: no cover letter added yet; submit held ✗ (open the cover letter section and write one first)')
+            this.logLines({ text: 'Held the submit: the page says no cover letter was added yet', ok: null })
             await this.update({ phase: 'filling', activity: 'Adding a cover letter' })
           }
           return true
@@ -393,6 +411,7 @@ export class AgentRunner {
         if (captchaBlocksSubmit(this.deps.doc)) {
           this.pendingSubmit = { element: outcome.element, label: outcome.label }
           this.recordResult(`form filled; holding "${outcome.label}" until the user completes the CAPTCHA`)
+          this.logLines({ text: `Form filled. Holding “${outcome.label}” until you complete the CAPTCHA`, ok: null })
           await this.update({
             status: 'awaiting_submit',
             phase: 'reviewing',
@@ -409,6 +428,7 @@ export class AgentRunner {
         }
         if (this.run.submitAllowed) {
           this.recordResult(`clicked "${outcome.label}" to submit`)
+          this.logLines({ text: `Clicked “${outcome.label}” to send the application`, ok: true })
           await this.update({ phase: 'submitting', activity: 'Submitting your application' })
           realClick(outcome.element)
           await (this.deps.settle ?? ((doc) => waitForSettle(doc, 900, 8000)))(this.deps.doc)
@@ -417,6 +437,7 @@ export class AgentRunner {
         this.pendingSubmit = { element: outcome.element, label: outcome.label }
         outcome.element.scrollIntoView?.({ block: 'center' })
         this.recordResult(`ready to submit with "${outcome.label}"; waiting for the user's approval`)
+        this.logLines({ text: `Form filled. Waiting for you to approve “${outcome.label}”`, ok: null })
         await this.update({
           status: 'awaiting_submit',
           phase: 'reviewing',
@@ -429,4 +450,16 @@ export class AgentRunner {
         return false
     }
   }
+}
+
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
+
+/** What Ansly is checking before it decides the next step, from what the page shows. */
+export function checkingText(snapshot: PageSnapshot, step: number, captchaPending = false): string {
+  const { fields, emptyRequired, errors } = formSummary(snapshot.text)
+  if (errors) return `Fixing ${plural(errors, 'field')} the page marked as invalid`
+  if (!fields) return step === 0 ? 'Reading the job page to find where to apply' : 'Reading the new page to decide the next step'
+  if (emptyRequired) return `Reviewing the form: ${plural(emptyRequired, 'required field')} still empty`
+  if (captchaPending) return 'Checking the form before the CAPTCHA'
+  return `Checking ${plural(fields, 'field')} on this step before moving on`
 }

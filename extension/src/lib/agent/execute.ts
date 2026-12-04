@@ -14,6 +14,7 @@ import { isHidden } from '../detection/classify'
 import { cleanText, optionLabel } from '../detection/question'
 import { allRoots } from '../detection/scan'
 import { fillChoice, fillField, readFieldValue } from '../fill'
+import { controlName, groupQuestion } from './snapshot'
 
 /** Labels of a control that sends the application ("Submit your application", "Send application"). */
 const FINAL_SUBMIT = /\b(?:submit|send)\s+(?:your\s+|my\s+|the\s+)?application\b/i
@@ -34,8 +35,18 @@ export interface ExecuteContext {
   cancelled?: () => boolean
 }
 
+/** One line of the live activity list in the Apply card: what Ansly did, in plain words. */
+export interface LogEntry {
+  text: string
+  /** true: done; false: did not work; null: neutral. */
+  ok: boolean | null
+}
+
 export interface ExecuteResult {
+  /** For the agent: exact outcomes with indexes, so it can correct itself next step. */
   results: string[]
+  /** For the user: the same actions as short, specific sentences. */
+  log: LogEntry[]
   outcome: StepOutcome
 }
 
@@ -228,31 +239,109 @@ export function describeAction(action: AgentAction, elements: HTMLElement[]): st
   }
 }
 
+/** Quotes a page's own wording, shortened. */
+const q = (text: string, limit = 48) => `“${clip(text.replace(/\s+/g, ' ').trim(), limit)}”`
+
+/** A value as the user should see it: long text (a cover letter, an answer) by its length, not its content. */
+function shownValue(value: string): string {
+  const text = value.replace(/\s+/g, ' ').trim()
+  const words = text ? text.split(' ').length : 0
+  return words > 8 ? `${words} words` : q(text, 40)
+}
+
+/** Why an action failed, in plain words (the result line carries the technical reason). */
+function failure(result: string): string {
+  const reason = /\(([^)]*)\)\s*$/.exec(result)?.[1] ?? ''
+  if (/disabled/.test(result)) return 'it is disabled until the required fields are filled'
+  if (/did not stick|now shows/.test(result)) return 'the page did not keep the value'
+  if (/no option|no .*matched/.test(result)) return 'none of the options match'
+  if (/state did not change/.test(result)) return 'it did not change'
+  if (/no file input/.test(result)) return 'there is no file upload there'
+  if (/passwords/.test(result)) return 'Ansly never types passwords'
+  return reason || 'it did not work'
+}
+
+/** Turns one executed action into a sentence for the user. Returns null for internal bookkeeping. */
+export function narrate(action: AgentAction, el: HTMLElement | undefined, result: string): LogEntry | null {
+  const failed = result.includes('✗')
+  if (/page changed/.test(result)) return { text: 'The page changed, so Ansly is reading it again', ok: null }
+  if (/no such element|unsupported/.test(result)) return null
+  if (action.type === 'scroll') return { text: `Scrolled ${action.direction === 'up' ? 'up' : 'down'} to see the rest of the page`, ok: null }
+  if (action.type === 'wait') return { text: 'Waited for the page to finish loading', ok: null }
+  if (!el) return null
+  const name = controlName(el) || elementLabel(el)
+  const value = action.value ?? ''
+  switch (action.type) {
+    case 'click':
+      return failed
+        ? { text: `Could not click ${q(name)}: ${failure(result)}`, ok: false }
+        : { text: `Clicked ${q(name)}${reasonText(action.reason, name)}`, ok: true }
+    case 'fill':
+      if (failed) return { text: `Could not fill ${q(name)}: ${failure(result)}`, ok: false }
+      if (/already/.test(result)) return { text: `${q(name)} was already answered`, ok: true }
+      if (/typed/.test(result)) return { text: `Typed ${shownValue(value)} in ${q(name)} and is waiting for its suggestions`, ok: true }
+      return { text: `Filled ${q(name)} with ${shownValue(value)}`, ok: true }
+    case 'select':
+      return failed
+        ? { text: `Could not choose ${shownValue(value)} for ${q(name)}: ${failure(result)}`, ok: false }
+        : { text: `Chose ${shownValue(value)} for ${q(name)}`, ok: true }
+    case 'check': {
+      const question = groupQuestion(el)
+      const on = action.checked !== false
+      if (failed) return { text: `Could not ${on ? 'select' : 'clear'} ${q(name)}: ${failure(result)}`, ok: false }
+      if (/already/.test(result)) return { text: `${q(name)} was already ${on ? 'selected' : 'clear'}`, ok: true }
+      if (question && question !== name) return { text: `Answered ${q(question)}: ${q(name, 30)}`, ok: true }
+      return { text: `${on ? 'Selected' : 'Cleared'} ${q(name)}`, ok: true }
+    }
+    case 'upload_resume':
+      return failed
+        ? { text: `Could not attach your resume: ${failure(result)}`, ok: false }
+        : { text: 'Attached the resume chosen for this job', ok: true }
+    case 'submit':
+      return failed ? { text: `Could not submit: ${failure(result)}`, ok: false } : null
+    default:
+      return null
+  }
+}
+
+/** The agent's reason for a click, when it adds something the button's name doesn't already say. */
+function reasonText(reason: string | undefined, name: string): string {
+  const clean = clip((reason ?? '').replace(/\s+/g, ' ').trim().replace(/\.$/, ''), 70)
+  if (!clean || norm(clean) === norm(name) || norm(clean).length < 6) return ''
+  return ` (${clean.charAt(0).toLowerCase()}${clean.slice(1)})`
+}
+
 export async function executeActions(actions: AgentAction[], ctx: ExecuteContext): Promise<ExecuteResult> {
   const sleep = ctx.sleep ?? defaultSleep
   const results: string[] = []
+  const log: LogEntry[] = []
+  const record = (result: string, el?: HTMLElement, action?: AgentAction) => {
+    results.push(result)
+    const entry = action ? narrate(action, el, result) : null
+    if (entry) log.push(entry)
+  }
   for (const action of actions) {
     if (ctx.cancelled?.()) {
-      results.push('stopped by the user')
+      record('stopped by the user')
       break
     }
     switch (action.type) {
       case 'ask_user':
-        return { results, outcome: { kind: 'ask_user', question: action.question || action.reason } }
+        return { results, log, outcome: { kind: 'ask_user', question: action.question || action.reason } }
       case 'done':
-        return { results, outcome: { kind: 'done', outcome: action.outcome ?? 'submitted', detail: action.reason } }
+        return { results, log, outcome: { kind: 'done', outcome: action.outcome ?? 'submitted', detail: action.reason } }
       case 'navigate':
-        return { results, outcome: { kind: 'navigate', url: action.url ?? '' } }
+        return { results, log, outcome: { kind: 'navigate', url: action.url ?? '' } }
       case 'scroll': {
         const view = document.defaultView ?? window
         view.scrollBy?.({ top: (action.direction === 'up' ? -1 : 1) * view.innerHeight * 0.8, behavior: 'instant' as ScrollBehavior })
-        results.push('scrolled')
+        record('scrolled', undefined, action)
         await sleep(250)
         continue
       }
       case 'wait':
         await sleep(Math.max(500, Math.min(8000, (action.seconds ?? 1.5) * 1000)))
-        results.push('waited')
+        record('waited', undefined, action)
         continue
       default:
         break
@@ -260,12 +349,12 @@ export async function executeActions(actions: AgentAction[], ctx: ExecuteContext
 
     const el = action.index != null ? ctx.elements[action.index] : undefined
     if (!el) {
-      results.push(`${action.type} [${action.index}]: no such element ✗`)
+      record(`${action.type} [${action.index}]: no such element ✗`)
       continue
     }
     if (!el.isConnected) {
       // The page re-rendered: later indexes may point elsewhere. Look again next step.
-      results.push(`${action.type} [${action.index}]: element no longer on the page (page changed) ✗`)
+      record(`${action.type} [${action.index}]: element no longer on the page (page changed) ✗`, undefined, action)
       break
     }
     const disabled = (el as HTMLButtonElement).disabled || el.getAttribute('aria-disabled') === 'true'
@@ -274,49 +363,49 @@ export async function executeActions(actions: AgentAction[], ctx: ExecuteContext
       switch (action.type) {
         case 'click': {
           if (disabled) {
-            results.push(`click [${action.index}]: control is disabled ✗ (a required field is probably missing)`)
+            record(`click [${action.index}]: control is disabled ✗ (a required field is probably missing)`, el, action)
             break
           }
           // The final submit always goes through the runner (approval, cover letter check), even when the
           // planner sends it as a plain click.
           if (FINAL_SUBMIT.test(elementLabel(el))) {
-            return { results, outcome: { kind: 'submit', element: el, label: elementLabel(el) } }
+            return { results, log, outcome: { kind: 'submit', element: el, label: elementLabel(el) } }
           }
           realClick(el)
-          results.push(`clicked [${action.index}] "${elementLabel(el)}" ✓`)
+          record(`clicked [${action.index}] "${elementLabel(el)}" ✓`, el, action)
           await sleep(120)
           break
         }
         case 'fill':
-          results.push(`fill [${action.index}]: ${await fill(el, action.value ?? '', sleep)}`)
+          record(`fill [${action.index}]: ${await fill(el, action.value ?? '', sleep)}`, el, action)
           break
         case 'select':
-          results.push(`select [${action.index}]: ${await chooseOption(el, action.value ?? '', sleep)}`)
+          record(`select [${action.index}]: ${await chooseOption(el, action.value ?? '', sleep)}`, el, action)
           break
         case 'check':
-          results.push(`check [${action.index}]: ${await setToggle(el, action.checked !== false, sleep)}`)
+          record(`check [${action.index}]: ${await setToggle(el, action.checked !== false, sleep)}`, el, action)
           break
         case 'upload_resume': {
           const input = fileInputFor(el)
-          results.push(`upload_resume [${action.index}]: ${input ? await ctx.uploadResume(input) : 'no file input found near this element ✗'}`)
+          record(`upload_resume [${action.index}]: ${input ? await ctx.uploadResume(input) : 'no file input found near this element ✗'}`, el, action)
           break
         }
         case 'submit': {
           if (disabled) {
-            results.push(`submit [${action.index}]: the submit control is disabled ✗ (fix missing/invalid fields)`)
-            return { results, outcome: { kind: 'continue' } }
+            record(`submit [${action.index}]: the submit control is disabled ✗ (fix missing/invalid fields)`, el, action)
+            return { results, log, outcome: { kind: 'continue' } }
           }
-          return { results, outcome: { kind: 'submit', element: el, label: elementLabel(el) } }
+          return { results, log, outcome: { kind: 'submit', element: el, label: elementLabel(el) } }
         }
         default:
-          results.push(`${action.type}: unsupported ✗`)
+          record(`${action.type}: unsupported ✗`)
       }
     } catch (error) {
-      results.push(`${action.type} [${action.index}]: failed (${error instanceof Error ? error.message : String(error)}) ✗`)
+      record(`${action.type} [${action.index}]: failed (${error instanceof Error ? error.message : String(error)}) ✗`, el, action)
     }
     await sleep(70)
   }
-  return { results, outcome: { kind: 'continue' } }
+  return { results, log, outcome: { kind: 'continue' } }
 }
 
 /** Resolves once the page stops changing (or after `maxMs`), so the next snapshot sees the new state. */

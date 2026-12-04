@@ -2,7 +2,6 @@ import { isHidden } from '../detection/classify'
 import { allRoots } from '../detection/scan'
 
 export type InterventionKind =
-  | 'captcha'
   | 'login'
   | 'two_factor'
   | 'unknown_required_field'

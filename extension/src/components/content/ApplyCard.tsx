@@ -76,6 +76,8 @@ function indeedJobId(url: string): string | null {
 
 /** Recent action results, newest last, for the live activity list. */
 function recentLog(run: AgentRun): { text: string; ok: boolean | null }[] {
+  if (run.log) return run.log.slice(-5)
+  // Runs saved before the plain-words log existed.
   return run.history.slice(-3).flatMap((item) =>
     item.results
       .filter((result) => !result.startsWith('(page changed'))

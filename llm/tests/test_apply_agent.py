@@ -9,7 +9,7 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 
 from src.app.api.deps import get_gateway, get_rest
-from src.app.applications.agent import parse_step
+from src.app.applications.agent import clean_status, parse_step
 from src.app.core.auth import AuthUser, get_current_user
 from src.app.main import app
 from tests.fakes import SAMPLE_PROFILE, USER_ID, FakeGateway, FakeRest
@@ -134,3 +134,32 @@ def test_system_prompt_replaces_a_wrong_attached_resume_and_adds_a_cover_letter(
     assert "Indeed keeps your last upload" in SYSTEM_PROMPT
     assert "ANSLY CHECK" in SYSTEM_PROMPT
     assert "No cover letter or additional documents added" in SYSTEM_PROMPT
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("ok ok, filling the form", "Filling the form"),
+        ("Alright bro, clicking Continue!", "Clicking Continue"),
+        ("Okay. Now answering 3 screening questions", "Answering 3 screening questions"),
+        ("Right to work: Yes", "Right to work: Yes"),
+        ("Browsing jobs", "Browsing jobs"),
+    ],
+)
+def test_status_drops_filler_and_slang(raw, expected):
+    assert clean_status(raw, "fallback") == expected
+
+
+def test_vague_status_is_replaced_by_what_the_actions_do():
+    step = parse_step(
+        {
+            "status": "Thinking",
+            "actions": [
+                {"type": "fill", "index": 0, "value": "Sam", "reason": "Full name"},
+                {"type": "fill", "index": 1, "value": "sam@example.com", "reason": "Email"},
+            ],
+        },
+        5,
+        "",
+    )
+    assert step.status == "Filling 2 fields: Full name, Email"

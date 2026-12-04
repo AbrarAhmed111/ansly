@@ -144,6 +144,42 @@ const isField = (el: HTMLElement) =>
   el.isContentEditable ||
   ['textbox', 'combobox', 'checkbox', 'radio', 'switch'].includes(el.getAttribute('role') ?? '')
 
+const isToggleControl = (el: HTMLElement) =>
+  (el instanceof HTMLInputElement && (el.type === 'radio' || el.type === 'checkbox')) ||
+  ['radio', 'checkbox', 'switch'].includes(el.getAttribute('role') ?? '')
+
+/** The name a person sees for a control: a field's question, an option's label, a button's text. */
+export function controlName(el: HTMLElement): string {
+  if (isToggleControl(el)) return clip(optionLabel(el), MAX_NAME) || fieldName(el)
+  return isField(el) ? fieldName(el) : buttonName(el)
+}
+
+/** The question a radio/checkbox option answers ("Are you authorized to work?"), if the page shows one. */
+export function groupQuestion(el: HTMLElement): string {
+  try {
+    return clip(extractGroupQuestion(el, [el]).text, MAX_NAME)
+  } catch {
+    return ''
+  }
+}
+
+/** What the snapshot shows about the form: fields, required ones still empty, and validation errors. */
+export function formSummary(text: string): { fields: number; emptyRequired: number; errors: number } {
+  let fields = 0
+  let emptyRequired = 0
+  let errors = 0
+  for (const line of text.split('\n')) {
+    if (!/^\[\d+\]/.test(line)) continue
+    const field = /^\[\d+\] (?:input|textarea|select|textbox|combobox)/.test(line)
+    if (field && !/^\[\d+\] input\[(?:radio|checkbox|file|hidden)\]/.test(line)) {
+      fields++
+      if (/ required\b/.test(line) && / value=""/.test(line)) emptyRequired++
+    }
+    if (/ invalid="/.test(line)) errors++
+  }
+  return { fields, emptyRequired, errors }
+}
+
 function describe(el: HTMLElement, starred: boolean): string {
   const kind = kindOf(el)
   const parts: string[] = [kind]
