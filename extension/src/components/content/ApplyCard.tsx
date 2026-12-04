@@ -4,7 +4,7 @@ import { type DetectedJob, type ExtractResult } from '@/lib/job/detect'
 import { send } from '@/lib/messages'
 import { findIndeedApplyAction } from '@/lib/apply/navigation'
 import { uploadResumeToInput } from '@/lib/apply/resume'
-import { AgentRunner, newRun, type AgentRun } from '@/lib/agent/runner'
+import { AgentRunner, newRun, resumeChoiceText, type AgentRun } from '@/lib/agent/runner'
 import { Brand, Icon, LogoMark } from '@/components/brand'
 
 type View =
@@ -30,6 +30,12 @@ function platformOf(host: string) {
     if (host.includes(name)) return name
   }
   return 'company' as const
+}
+
+/** The listing's own location field (job board metadata / JSON-LD), used to pick a city version of the resume. */
+function locationFor(extracted: ExtractResult, fallback: DetectedJob): string | null {
+  const value = extracted.ok ? extracted.job.location : extracted.partial?.location ?? fallback.location
+  return value?.trim().slice(0, 300) || null
 }
 
 /** The job as the agent should know it: the detected posting, else what this page says about itself. */
@@ -235,7 +241,8 @@ export function ApplyCard({
     if (view.step === 'preparing' || runner.current?.running) return
     setView({ step: 'preparing', activity: 'Analyzing the job' })
     try {
-      const target = jobFor(extract(), job)
+      const extracted = extract()
+      const target = jobFor(extracted, job)
       const id = crypto.randomUUID()
       const started = await send('startApplication', {
         id,
@@ -265,11 +272,25 @@ export function ApplyCard({
         technologies: [],
         responsibilities: [],
         requirements: target.description,
+        location: locationFor(extracted, job),
       })
       if (match.ok && match.data.resumeId && match.data.confidence !== 'none' && (match.data.confidence !== 'low' || mode === 'aggressive')) {
         const library = await send('getRoleResumes', null)
         const found = library.ok ? library.data.items.find((item) => item.id === match.data.resumeId) : undefined
-        if (found) resume = { id: found.id, name: found.name, fileName: found.fileName ?? found.name }
+        if (found) {
+          // The employer-facing name only: the library name may mention the version's city.
+          const fileName = match.data.fileName ?? found.fileName ?? `Resume.${found.fileType}`
+          resume = {
+            id: found.id,
+            name: fileName,
+            fileName,
+            choice: {
+              role: match.data.roleLabel ?? found.roleLabel ?? null,
+              location: match.data.location ?? null,
+              matchedLocation: match.data.matchedLocation ?? null,
+            },
+          }
+        }
       }
 
       const fresh = newRun({ id, job: target, mode, submitAllowed: automaticSubmissionEnabled, resume })
@@ -346,6 +367,12 @@ export function ApplyCard({
           <>
             <div className="tailor-title">{run.job.title || 'Job application'}</div>
             {run.job.company && <div className="tailor-description">{run.job.company}</div>}
+            {run.resume && (
+              <div className="tailor-description agent-resume" title={resumeChoiceText(run.resume.choice) ?? undefined}>
+                Resume selected: {run.resume.fileName}
+                {resumeChoiceText(run.resume.choice) && <><br />{resumeChoiceText(run.resume.choice)}</>}
+              </div>
+            )}
             <ol className="agent-phases" aria-label="Progress">
               {PHASES.map((item, index) => (
                 <li

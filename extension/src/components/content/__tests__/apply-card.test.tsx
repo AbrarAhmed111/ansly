@@ -13,6 +13,8 @@ const mockState = vi.hoisted(() => ({
   steps: [] as AgentStepRequest[],
   plan: (_request: AgentStepRequest): AgentStepResponse => ({ thought: '', status: '', phase: 'filling', actions: [] }),
   stored: null as unknown,
+  match: { resumeId: null, confidence: 'none', reason: '', gaps: [] } as Record<string, unknown>,
+  library: [] as Record<string, unknown>[],
 }))
 
 vi.mock('@/lib/messages', () => ({
@@ -28,7 +30,9 @@ vi.mock('@/lib/messages', () => ({
       case 'agentGetRun':
         return { ok: true, data: mockState.stored }
       case 'matchRoleResume':
-        return { ok: true, data: { resumeId: null, confidence: 'none', reason: '', gaps: [] } }
+        return { ok: true, data: mockState.match }
+      case 'getRoleResumes':
+        return { ok: true, data: { items: mockState.library } }
       default:
         return { ok: true, data: null }
     }
@@ -100,6 +104,8 @@ beforeEach(() => {
   mockState.calls.length = 0
   mockState.steps.length = 0
   mockState.stored = null
+  mockState.match = { resumeId: null, confidence: 'none', reason: '', gaps: [] }
+  mockState.library = []
   document.body.innerHTML = ''
   container = document.createElement('div')
   document.body.appendChild(container)
@@ -170,6 +176,52 @@ describe('ApplyCard (Ansly Agent)', () => {
     await act(async () => button('Answer and continue').click())
     await until(() => container.textContent?.includes('Application submitted') ?? false)
     expect(mockState.steps.at(-1)!.userNotes).toEqual(['Q: What is your expected salary? A: $90,000'])
+  })
+
+  it('sends the listing location, attaches the city version under its professional name, and says why', async () => {
+    mockState.match = {
+      resumeId: 'sfe-lhr', confidence: 'high', reason: 'Fits.', gaps: [], roleLabel: 'Senior Full Stack Engineer',
+      location: 'Lahore', matchedLocation: 'Lahore', usedDefault: false,
+      fileName: 'Muhammad_Abrar_Ahmed_Senior_Full_Stack_Engineer.pdf',
+    }
+    mockState.library = [{
+      id: 'sfe-lhr', name: 'Senior Full Stack Engineer - Lahore.pdf', fileType: 'pdf', location: 'Lahore',
+      roleLabel: 'Senior Full Stack Engineer', fileName: 'Muhammad_Abrar_Ahmed_Senior_Full_Stack_Engineer.pdf',
+    }]
+    mockState.plan = () => ({ thought: '', status: 'Waiting', phase: 'filling', actions: [{ type: 'ask_user', question: 'Salary?', reason: 'needed' }] })
+
+    await render({
+      extract: () => ({
+        ok: true,
+        job: { ...JOB, location: 'Lahore, Punjab, Pakistan', description: 'Build web apps.', url: 'https://pk.indeed.com/viewjob?jk=abc', source: 'indeed' },
+      }),
+    })
+    await act(async () => button('Apply with Ansly').click())
+    await until(() => mockState.steps.length > 0 && (container.textContent?.includes('Matched location') ?? false))
+
+    const matchCall = mockState.calls.find((c) => c.type === 'matchRoleResume')!.payload as { location: string }
+    expect(matchCall.location).toBe('Lahore, Punjab, Pakistan')
+    expect(mockState.steps[0]!.resume).toEqual({
+      name: 'Muhammad_Abrar_Ahmed_Senior_Full_Stack_Engineer.pdf',
+      fileName: 'Muhammad_Abrar_Ahmed_Senior_Full_Stack_Engineer.pdf',
+    })
+    expect(JSON.stringify(mockState.steps[0])).not.toContain('Lahore.pdf')
+    expect(container.textContent).toContain('Resume selected: Muhammad_Abrar_Ahmed_Senior_Full_Stack_Engineer.pdf')
+    expect(container.textContent).toContain('Matched role: Senior Full Stack Engineer · Matched location: Lahore')
+  })
+
+  it('says when the role default resume is used for a city without a version', async () => {
+    mockState.match = {
+      resumeId: 'sfe', confidence: 'high', reason: 'Fits.', gaps: [], roleLabel: 'Senior Full Stack Engineer',
+      location: 'Multan', matchedLocation: null, usedDefault: true, fileName: 'Abrar_Ahmed_Resume.pdf',
+    }
+    mockState.library = [{ id: 'sfe', name: 'SFE Islamabad.pdf', fileType: 'pdf', roleLabel: 'Senior Full Stack Engineer', fileName: 'Abrar_Ahmed_Resume.pdf' }]
+    mockState.plan = () => ({ thought: '', status: 'Waiting', phase: 'filling', actions: [{ type: 'ask_user', question: 'Salary?', reason: 'needed' }] })
+
+    await render()
+    await act(async () => button('Apply with Ansly').click())
+    await until(() => container.textContent?.includes('Default resume (no Multan version)') ?? false)
+    expect(container.textContent).toContain('Resume selected: Abrar_Ahmed_Resume.pdf')
   })
 
   it('waits for approval before pressing the final submit button', async () => {

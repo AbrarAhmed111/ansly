@@ -227,7 +227,8 @@ def build_user_message(request: AgentStepRequest, candidate: str) -> str:
         else "Final submission: still use `submit` on the final button; Ansly will ask the user to confirm."
     )
     if request.resume:
-        parts.append(f"Resume file available for upload: {request.resume.file_name} ({request.resume.name})")
+        # Only the employer-facing file name: the library name of the version (which may name a city) stays internal.
+        parts.append(f"Resume file available for upload: {request.resume.file_name}")
     else:
         parts.append("Resume file available for upload: none (select a resume already stored on the site if offered; "
                      "otherwise ask_user when a resume is required)")

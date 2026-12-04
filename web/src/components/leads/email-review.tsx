@@ -22,7 +22,7 @@ import { createPortal } from 'react-dom'
 import toast from 'react-hot-toast'
 import { Dialog, useConfirm } from '@/components/dialog'
 import { connectGmail, GmailStatus, useEmailConnection } from '@/components/email-connection'
-import { RoleResumeDialog, openResumeFile, useRoleResumes } from '@/components/resume/role-resumes'
+import { RoleResumeDialog, openResumeFile, roleResumeLabel, useRoleResumes } from '@/components/resume/role-resumes'
 import {
   Alert,
   Badge,
@@ -787,7 +787,7 @@ function AttachmentCard({
                 onClick={() => onQuickPick(option.id)}
                 title={`Attach ${option.fileName ?? option.name}, approve, and open the next email`}
               >
-                {option.roleLabel}
+                {roleResumeLabel(option)}
               </Button>
             ))}
             <Button size="sm" variant="ghost" disabled={busy} onClick={() => onQuickPick(null)}>
@@ -821,7 +821,7 @@ function ResumePicker({
         Attach a resume
       </h2>
       <p className="mt-1 text-body-sm text-muted">
-        For {draft.detected_role?.title ?? 'this role'}. The file is attached exactly as uploaded.
+        For {draft.detected_role?.title ?? 'this role'}. The file is attached as uploaded, under the name employers see.
       </p>
       <ul className="mt-4 max-h-80 space-y-2 overflow-y-auto">
         {library.length === 0 && <li className="text-body-sm text-muted">You haven’t added role resumes yet.</li>}
@@ -837,7 +837,7 @@ function ResumePicker({
             >
               <FileText className="h-4 w-4 shrink-0 text-muted" aria-hidden />
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-body-sm font-medium">{resume.roleLabel}</span>
+                <span className="block truncate text-body-sm font-medium">{roleResumeLabel(resume)}</span>
                 <span className="block truncate text-caption text-muted">
                   {resume.fileName ?? resume.name}
                   {resume.roleNote ? ` · ${resume.roleNote}` : ''}

@@ -13,6 +13,7 @@ from typing import Any, Dict, List, Optional
 
 from src.app.core.token_budget import LEAD_ROLE, RESUME_MATCH
 from src.app.gateway import LLMGateway
+from src.app.resume.library import JobLocation, detect_job_location, pick_version, role_defaults, role_key
 from src.app.resume.llm import call_json
 
 CONFIDENCE_LEVELS = ("high", "medium", "low", "none")
@@ -136,6 +137,11 @@ class MatchResult:
     confidence: str
     reason: str
     gaps: List[str] = field(default_factory=list)
+    # Set when a resume was chosen: its role, the job location Ansly detected, and the location of the version
+    # chosen for it (None when the role's default was used).
+    role_label: Optional[str] = None
+    location: Optional[str] = None
+    matched_location: Optional[str] = None
 
     @property
     def auto_attach(self) -> bool:
@@ -222,7 +228,34 @@ def parse_match(data: Dict[str, Any], candidate_ids: List[str], unparsed: set) -
 
 
 async def match_resume(gateway: LLMGateway, role: Dict[str, Any], requirements: str,
-                       resumes: List[Dict[str, Any]], max_requirement_chars: int = 1500) -> MatchResult:
+                       resumes: List[Dict[str, Any]], max_requirement_chars: int = 1500,
+                       location: Optional[JobLocation] = None) -> MatchResult:
+    """The library resume for a job: first its role (each role judged by its default version), then that role's
+    version for the job's location (see `resume.library`). `location` defaults to what the post text states."""
+    match = await _match_role(gateway, role, requirements, role_defaults(resumes), max_requirement_chars)
+    if match.resume_id is None:
+        return match
+    job_location = location if location is not None else detect_job_location(None, requirements)
+    choice = pick_version(resumes, match.resume_id, job_location)
+    if choice is None:
+        return match
+    match.resume_id = str(choice.row["id"])
+    match.role_label = choice.row.get("role_label")
+    match.location = choice.location
+    match.matched_location = choice.matched_location
+    if choice.matched_location:
+        note = f" Using your {choice.matched_location} version, for a job in {choice.location}."
+    elif job_location.cities and any(r.get("location") and role_key(r.get("role_label")) == role_key(match.role_label)
+                                     for r in resumes if not r.get("archived_at")):
+        note = f" No {choice.location} version of this role yet, so your default resume is used."
+    else:
+        note = ""
+    match.reason = (match.reason + note)[:500]
+    return match
+
+
+async def _match_role(gateway: LLMGateway, role: Dict[str, Any], requirements: str,
+                      resumes: List[Dict[str, Any]], max_requirement_chars: int) -> MatchResult:
     if not resumes:
         return MatchResult(None, "none", "You haven't added any role resumes yet.")
     summaries = sorted((resume_summary(r) for r in resumes), key=lambda s: -prescore(role, s))[:MAX_RESUMES]

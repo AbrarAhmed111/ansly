@@ -181,6 +181,10 @@ export const deleteResume = (id: string) =>
 
 export const listRoleResumes = () => request<ResumeListResponse>('GET', '/api/v1/resumes?library=true')
 
+/** Makes this version the one attached when no version matches a job's location. */
+export const setRoleDefaultResume = (id: string) =>
+  changedResumes(call<ResumeRecord>(`/api/v1/resumes/${encodeURIComponent(id)}/default`, {}))
+
 export const replaceRoleResume = (id: string, req: ReplaceResumeRequest) =>
   changedResumes(call<ReplaceResumeResponse>(`/api/v1/resumes/${encodeURIComponent(id)}/replace`, req))
 

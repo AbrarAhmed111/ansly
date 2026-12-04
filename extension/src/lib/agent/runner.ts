@@ -19,6 +19,25 @@ export const MAX_AGENT_STEPS = 45
 const MAX_SNAPSHOT_CHARS = 70_000
 const STUCK_REPEATS = 4
 
+/** Why Ansly picked this resume: its role, and the job location it matched (or the role's default). */
+export interface ResumeChoice {
+  role: string | null
+  /** The job location Ansly detected, if any. */
+  location: string | null
+  /** The version's location when it matched the job's; null when the role's default was used. */
+  matchedLocation: string | null
+}
+
+/** One-line summary for the Apply card, e.g. "Matched role: Backend Engineer · Matched location: Lahore". */
+export function resumeChoiceText(choice: ResumeChoice | undefined): string | null {
+  if (!choice) return null
+  const parts = choice.role ? [`Matched role: ${choice.role}`] : []
+  if (choice.matchedLocation) parts.push(`Matched location: ${choice.matchedLocation}`)
+  else if (choice.location) parts.push(`Default resume (no ${choice.location} version)`)
+  else parts.push('Default resume')
+  return parts.join(' · ')
+}
+
 export type AgentRunStatus = 'running' | 'paused' | 'awaiting_submit' | 'done' | 'failed' | 'stopped'
 
 export interface AgentRun {
@@ -27,7 +46,12 @@ export interface AgentRun {
   mode: ApplicationAgentMode
   /** Settings allow submitting without asking, or the user approved this submission. */
   submitAllowed: boolean
-  resume: { id: string; name: string; fileName: string } | null
+  /**
+   * The library resume chosen for this job. `fileName` is the name employers see; `name` is the same (never the
+   * library's own name, which may mention a city). `choice` explains the pick to the user (optional: runs saved
+   * before location versions existed).
+   */
+  resume: { id: string; name: string; fileName: string; choice?: ResumeChoice } | null
   resumeUploads: number
   /** Times Ansly replaced a wrong resume the site had attached (optional: runs saved before this existed). */
   resumeSwaps?: number

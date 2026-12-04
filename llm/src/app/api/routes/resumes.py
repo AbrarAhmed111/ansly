@@ -11,7 +11,9 @@ is checked on the request, the path, and the file's contents.
 
 Role resumes (the Leads resume library) carry a role label, live under
 {user}/library/, may be PDF or Word, are attached to emails exactly as uploaded,
-and never become the master.
+and never become the master. Rows with the same role label are versions of one
+role, one per location, with one default (see `resume.library`). Employers see
+the role's attachment name, never the uploaded file name.
 """
 
 import logging
@@ -28,6 +30,16 @@ from src.app.db.rest import SupabaseError, SupabaseRest
 from src.app.db.storage import SupabaseStorage
 from src.app.gateway import GatewayUnavailableError, LLMGateway
 from src.app.leads.roles import match_resume
+from src.app.resume.library import (
+    attachment_file_name,
+    default_row,
+    detect_job_location,
+    group_library,
+    location_key,
+    names_place,
+    normalize_location,
+    role_key,
+)
 from src.app.resume.parsing.discrepancies import find_discrepancies
 from src.app.resume.parsing.extract import NOT_WORD, ResumeReadError, resume_text
 from src.app.resume.parsing.structure import parse_resume
@@ -102,6 +114,9 @@ async def _register(
     role_note: Optional[str] = None,
     file_size: Optional[int] = None,
     replaces: Optional[str] = None,
+    location: Optional[str] = None,
+    role_default: bool = False,
+    attachment_name: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Stores the uploaded file's row, parses it, and (masters only) makes it the master."""
     library = role_label is not None
@@ -110,7 +125,8 @@ async def _register(
         "name": name, "file_path": file_path, "file_type": file_type,
         "version": (latest[0]["version"] + 1) if latest else 1, "parse_status": "pending",
         **({"role_label": role_label, "role_note": role_note, "file_size": file_size,
-            "replaces_resume_id": replaces} if library else {}),
+            "replaces_resume_id": replaces, "location": location, "role_default": role_default,
+            "attachment_name": attachment_name} if library else {}),
     })
     await _event(rest, "resume_uploaded")
 
@@ -143,6 +159,56 @@ async def _register(
     return row
 
 
+async def _library_rows(rest: SupabaseRest) -> List[Dict[str, Any]]:
+    return await rest.select("resumes", {"role_label": "not.is.null", "archived_at": "is.null",
+                                         "order": "updated_at.desc", "limit": "100"})
+
+
+def _role_rows(library: List[Dict[str, Any]], label: Optional[str]) -> List[Dict[str, Any]]:
+    key = role_key(label)
+    return next((group.rows for group in group_library(library) if group.key == key), [])
+
+
+async def _profile_name(rest: SupabaseRest) -> Optional[str]:
+    try:
+        rows = await rest.select("profiles", {"limit": "1"})
+    except SupabaseError:
+        return None
+    if not rows:
+        return None
+    return str(rows[0].get("full_name") or "").strip() or None
+
+
+def _generated_attachment_name(full_name: Optional[str], role_label: str, location: Optional[str]) -> str:
+    """Name_Role (no extension) for a role, with any place name left out."""
+    name = attachment_file_name({"role_label": role_label, "location": location, "file_type": "pdf"}, full_name)
+    return name[: -len(".pdf")]
+
+
+def _location(value: Optional[str]) -> Optional[str]:
+    location = normalize_location(value)
+    if value and value.strip() and location is None:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Enter a city, or leave the location empty.")
+    return location
+
+
+def _check_attachment_name(value: str, locations: List[Optional[str]]) -> str:
+    name = value.strip()
+    if names_place(name, [loc for loc in locations if loc]):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
+                            "Leave the city out of the file name employers see: Ansly uses the city only to pick "
+                            "the right version.")
+    return name
+
+
+def _check_free_location(rows: List[Dict[str, Any]], location: Optional[str], except_id: Optional[str] = None) -> None:
+    key = location_key(location)
+    taken = next((r for r in rows if location_key(r.get("location")) == key and str(r["id"]) != str(except_id)), None)
+    if taken is not None:
+        where = f"a {location} version" if location else "a version without a location"
+        raise HTTPException(status.HTTP_409_CONFLICT, f"This role already has {where}. Replace that file instead.")
+
+
 @router.post("", response_model=ResumeRecord, response_model_by_alias=True,
              summary="Register and parse an uploaded master or role resume")
 async def create_resume(
@@ -152,12 +218,31 @@ async def create_resume(
     storage: SupabaseStorage = Depends(get_storage),
     gateway: LLMGateway = Depends(get_gateway),
 ) -> ResumeRecord:
-    _check_upload(user, request.file_path, request.file_type, request.role_label is not None)
+    library = request.role_label is not None
+    _check_upload(user, request.file_path, request.file_type, library)
     try:
+        version: Dict[str, Any] = {}
+        role_label, role_note = request.role_label, request.role_note
+        if library:
+            location = _location(request.location)
+            rows = _role_rows(await _library_rows(rest), role_label)
+            _check_free_location(rows, location)
+            if rows:
+                # A new version of an existing role: same label, note and employer-facing name.
+                current = default_row(rows)
+                role_label, role_note = current["role_label"], current.get("role_note")
+                attachment = current.get("attachment_name")
+            else:
+                attachment = None
+            if request.attachment_name and request.attachment_name.strip():
+                attachment = _check_attachment_name(request.attachment_name, [location])
+            if not attachment:
+                attachment = _generated_attachment_name(await _profile_name(rest), role_label, location)
+            version = {"location": location, "role_default": not rows, "attachment_name": attachment}
         await check_rate_limit(rest, get_settings().RATE_LIMIT_PER_MINUTE)
         row = await _register(user, rest, storage, gateway, name=request.name, file_path=request.file_path,
-                              file_type=request.file_type, role_label=request.role_label,
-                              role_note=request.role_note, file_size=request.file_size)
+                              file_type=request.file_type, role_label=role_label,
+                              role_note=role_note, file_size=request.file_size, **version)
     except SupabaseError as e:
         logger.error(f"Supabase error for user {user.id}: {e}")
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, "Could not save your resume. Please try again.") from e
@@ -181,12 +266,7 @@ async def match_role_resume(
     gateway: LLMGateway = Depends(get_gateway),
 ) -> MatchRoleResumeResponse:
     try:
-        library = await rest.select("resumes", {
-            "role_label": "not.is.null",
-            "archived_at": "is.null",
-            "order": "updated_at.desc",
-            "limit": "100",
-        })
+        library = await _library_rows(rest)
     except SupabaseError as exc:
         raise HTTPException(
             status.HTTP_502_BAD_GATEWAY,
@@ -200,16 +280,23 @@ async def match_role_resume(
         "technologies": request.technologies,
         "responsibilities": request.responsibilities,
     }
+    job_location = detect_job_location(request.location, request.requirements, request.form_location)
     try:
-        match = await match_resume(gateway, role, request.requirements, library)
+        match = await match_resume(gateway, role, request.requirements, library, location=job_location)
     except GatewayUnavailableError as exc:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE,
                             "Resume matching is unavailable right now. Please try again.") from exc
+    chosen = next((row for row in library if str(row["id"]) == str(match.resume_id)), None)
     return MatchRoleResumeResponse(
         resume_id=match.resume_id,
         confidence=match.confidence,
         reason=match.reason,
         gaps=match.gaps,
+        role_label=match.role_label,
+        location=match.location,
+        matched_location=match.matched_location,
+        used_default=chosen is not None and match.matched_location is None,
+        file_name=resume_file_name(chosen) if chosen else None,
     )
 
 
@@ -242,16 +329,45 @@ async def update_resume(resume_id: str, request: UpdateResumeRequest, rest: Supa
         values.update(parsed_content=request.parsed_content.to_json(), parse_status="parsed", parse_error=None)
     if request.dismissed_discrepancies is not None:
         values["dismissed_discrepancies"] = sorted(set(request.dismissed_discrepancies))
+    # Role, note and employer-facing name belong to the role: every version of it changes together.
+    role_values: Dict[str, Any] = {}
+    siblings: List[Dict[str, Any]] = []
     if row.get("role_label") is not None:
-        if request.role_label is not None:
-            values["role_label"] = request.role_label.strip()
+        library = await _library_rows(rest)
+        siblings = _role_rows(library, row["role_label"]) or [row]
+        if request.role_label is not None and request.role_label.strip() != row["role_label"]:
+            label = request.role_label.strip()
+            if role_key(label) != role_key(row["role_label"]) and _role_rows(library, label):
+                raise HTTPException(status.HTTP_409_CONFLICT,
+                                    f"You already have a {label} role. Add this file there as a location version.")
+            role_values["role_label"] = label
+            # A generated name follows the new label; a name the user chose stays.
+            full_name = await _profile_name(rest)
+            current = row.get("attachment_name")
+            if not current or current == _generated_attachment_name(full_name, row["role_label"], None):
+                role_values["attachment_name"] = _generated_attachment_name(full_name, label, None)
         if request.role_note is not None:
-            values["role_note"] = request.role_note.strip() or None
+            role_values["role_note"] = request.role_note.strip() or None
+        if request.attachment_name is not None:
+            role_values["attachment_name"] = (
+                _check_attachment_name(request.attachment_name, [r.get("location") for r in siblings])
+                if request.attachment_name.strip()
+                else _generated_attachment_name(await _profile_name(rest),
+                                                role_values.get("role_label") or row["role_label"], None))
+        if request.location is not None:
+            location = _location(request.location)
+            _check_free_location(siblings, location, except_id=resume_id)
+            values["location"] = location
     elif request.role_label is not None:
         raise HTTPException(status.HTTP_409_CONFLICT, "Master resume versions can't be turned into role resumes.")
-    if not values:
+    if not values and not role_values:
         return ResumeRecord.from_row(row)
     try:
+        if role_values:
+            for sibling in siblings:
+                if str(sibling["id"]) != str(resume_id):
+                    await rest.update("resumes", {"id": f"eq.{sibling['id']}"}, role_values)
+        values = {**values, **role_values}
         updated = await rest.update("resumes", {"id": f"eq.{resume_id}"}, values)
         row = updated[0] if updated else {**row, **values}
         # A corrected upload that couldn't be read automatically becomes usable.
@@ -273,6 +389,22 @@ async def make_master(resume_id: str, rest: SupabaseRest = Depends(get_rest)) ->
     return ResumeRecord.from_row(await _promote(rest, row))
 
 
+@router.post("/{resume_id}/default", response_model=ResumeRecord, response_model_by_alias=True,
+             summary="Make this version its role's default resume")
+async def make_role_default(resume_id: str, rest: SupabaseRest = Depends(get_rest)) -> ResumeRecord:
+    row = await _get(rest, resume_id)
+    if row.get("role_label") is None or row.get("archived_at"):
+        raise HTTPException(status.HTTP_409_CONFLICT, "Only current role resumes can be a role's default.")
+    try:
+        for sibling in _role_rows(await _library_rows(rest), row["role_label"]):
+            if sibling.get("role_default") and str(sibling["id"]) != str(resume_id):
+                await rest.update("resumes", {"id": f"eq.{sibling['id']}"}, {"role_default": False})
+        updated = await rest.update("resumes", {"id": f"eq.{resume_id}"}, {"role_default": True})
+    except SupabaseError as e:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, "Could not save your changes. Please try again.") from e
+    return ResumeRecord.from_row(updated[0] if updated else {**row, "role_default": True})
+
+
 @router.delete("/{resume_id}", status_code=status.HTTP_204_NO_CONTENT, summary="Delete a resume version and its file")
 async def delete_resume(
     resume_id: str,
@@ -283,6 +415,12 @@ async def delete_resume(
     try:
         await storage.remove([row["file_path"]])
         await rest.delete("resumes", {"id": f"eq.{resume_id}"})
+        # Deleting a role's default hands it on: to the version without a location, else the newest.
+        if row.get("role_label") is not None and row.get("role_default") and not row.get("archived_at"):
+            rest_of_role = _role_rows(await _library_rows(rest), row["role_label"])
+            if rest_of_role:
+                successor = default_row([{**r, "role_default": False} for r in rest_of_role])
+                await rest.update("resumes", {"id": f"eq.{successor['id']}"}, {"role_default": True})
     except SupabaseError as e:
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, "Could not delete the resume. Please try again.") from e
     return Response(status_code=status.HTTP_204_NO_CONTENT)
@@ -306,8 +444,13 @@ async def replace_resume(
         await check_rate_limit(rest, get_settings().RATE_LIMIT_PER_MINUTE)
         new = await _register(user, rest, storage, gateway, name=request.name, file_path=request.file_path,
                               file_type=request.file_type, role_label=old["role_label"],
-                              role_note=old.get("role_note"), file_size=request.file_size, replaces=old["id"])
-        await rest.update("resumes", {"id": f"eq.{old['id']}"}, {"archived_at": _now()})
+                              role_note=old.get("role_note"), file_size=request.file_size, replaces=old["id"],
+                              location=old.get("location"), attachment_name=old.get("attachment_name"))
+        # The new file takes the old one's place, including as the role's default.
+        await rest.update("resumes", {"id": f"eq.{old['id']}"}, {"archived_at": _now(), "role_default": False})
+        if old.get("role_default"):
+            updated = await rest.update("resumes", {"id": f"eq.{new['id']}"}, {"role_default": True})
+            new = updated[0] if updated else {**new, "role_default": True}
         moved = await rest.update(
             "lead_drafts",
             {"resume_id": f"eq.{old['id']}", "delivery_status": "in.(draft,failed)"},

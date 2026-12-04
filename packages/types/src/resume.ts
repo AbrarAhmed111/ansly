@@ -131,6 +131,20 @@ export interface ResumeRecord {
   /** Role resume library (Leads): set on resumes attached to emails for one kind of role. */
   roleLabel?: string | null
   roleNote?: string | null
+  /**
+   * Location version of the role (e.g. "Lahore", "Remote"); null = the role's general version. Internal only:
+   * Ansly uses it to pick the file for a job's location; employers never see it. Library rows with the same
+   * roleLabel are versions of one role.
+   */
+  location?: string | null
+  /** The version attached when no version matches the job's location. One per role. */
+  roleDefault?: boolean
+  /** The employer-facing file name as saved (no extension). */
+  attachmentName?: string | null
+  /**
+   * The file name employers and downloads see. For library resumes this is the professional attachment name,
+   * never the uploaded file name (`name`), which may mention a city.
+   */
   fileName?: string | null
   fileSize?: number | null
   archivedAt?: string | null
@@ -160,6 +174,10 @@ export interface CreateResumeRequest {
   roleLabel?: string
   roleNote?: string | null
   fileSize?: number
+  /** Role resumes: the city (or "Remote") this version is for. An existing roleLabel adds a version to that role. */
+  location?: string | null
+  /** Role resumes: the employer-facing file name; generated from your name and the role when omitted. */
+  attachmentName?: string | null
 }
 
 /** `POST /api/v1/resumes/{id}/replace` — new file for a role resume; unsent drafts switch to it. */
@@ -191,6 +209,10 @@ export interface UpdateResumeRequest {
   dismissedDiscrepancies?: string[]
   roleLabel?: string
   roleNote?: string
+  /** Role resumes: this version's location; '' makes it the general version. */
+  location?: string
+  /** Role resumes: the employer-facing file name for every version of the role; '' restores the generated name. */
+  attachmentName?: string
 }
 
 /** `GET /api/v1/resumes` — every version, newest first. */
@@ -210,6 +232,10 @@ export interface MatchRoleResumeRequest {
   technologies?: string[]
   responsibilities?: string[]
   requirements?: string
+  /** The listing's own location field (job board metadata / JSON-LD). */
+  location?: string | null
+  /** A location the application form states, if any. */
+  formLocation?: string | null
 }
 
 export interface MatchRoleResumeResponse {
@@ -217,4 +243,13 @@ export interface MatchRoleResumeResponse {
   confidence: 'high' | 'medium' | 'low' | 'none'
   reason: string
   gaps: string[]
+  /** The role the chosen file belongs to. */
+  roleLabel?: string | null
+  /** The job location Ansly detected (e.g. "Lahore", "Islamabad / Rawalpindi", "Remote"). */
+  location?: string | null
+  /** The chosen version's location when it matched the job's; null when the role's default was used. */
+  matchedLocation?: string | null
+  usedDefault?: boolean
+  /** The file name employers will see. */
+  fileName?: string | null
 }

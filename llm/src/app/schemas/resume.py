@@ -149,8 +149,13 @@ ResumeParseStatus = Literal["pending", "parsed", "needs_review", "failed"]
 
 
 def resume_file_name(row: dict) -> Optional[str]:
-    """The name the user uploaded ("Sam Rivera Resume.pdf"), used for downloads and email attachments.
-    Falls back to the stored file name without its upload timestamp prefix."""
+    """The file name employers and downloads see. A library resume uses its professional attachment name (never
+    the uploaded name, which may carry a city: see `resume.library.attachment_file_name`). A master uses the name
+    the user uploaded ("Sam Rivera Resume.docx"), else the stored file name without its upload timestamp prefix."""
+    if row.get("role_label"):
+        from src.app.resume.library import attachment_file_name
+
+        return attachment_file_name(row)
     file_type = str(row.get("file_type") or "")
     name = str(row.get("name") or "").strip()
     if name and file_type and name.lower().endswith(f".{file_type}"):
@@ -173,6 +178,11 @@ class ResumeRecord(CamelModel):
     # Role resume library (Leads): set on resumes meant to be attached to emails for one kind of role.
     role_label: Optional[str] = None
     role_note: Optional[str] = None
+    # Location version of the role (internal: picks the file, never shown to employers) and the role's default.
+    location: Optional[str] = None
+    role_default: bool = False
+    # The name employers see, without extension, as saved; `file_name` is the full name actually used.
+    attachment_name: Optional[str] = None
     file_name: Optional[str] = None
     file_size: Optional[int] = None
     archived_at: Optional[str] = None
@@ -186,6 +196,8 @@ class ResumeRecord(CamelModel):
             parse_error=row.get("parse_error"), parsed_content=row.get("parsed_content"), version=row["version"],
             is_master=row["is_master"], dismissed_discrepancies=list(row.get("dismissed_discrepancies") or []),
             role_label=row.get("role_label"), role_note=row.get("role_note"),
+            location=row.get("location"), role_default=bool(row.get("role_default")),
+            attachment_name=row.get("attachment_name"),
             file_name=resume_file_name(row), file_size=row.get("file_size"),
             archived_at=str(row["archived_at"]) if row.get("archived_at") else None,
             created_at=str(row.get("created_at", "")),
@@ -210,6 +222,9 @@ class CreateResumeRequest(CamelModel):
     role_label: Optional[str] = Field(default=None, min_length=1, max_length=120)
     role_note: Optional[str] = Field(default=None, max_length=500)
     file_size: Optional[int] = Field(default=None, ge=0, le=10 * 1024 * 1024)
+    # Role resumes only: the city (or "Remote") this version is for; None adds the role's general version.
+    location: Optional[str] = Field(default=None, max_length=80)
+    attachment_name: Optional[str] = Field(default=None, max_length=150)
 
 
 class MasterResumeResponse(CamelModel):
@@ -223,6 +238,10 @@ class UpdateResumeRequest(CamelModel):
     dismissed_discrepancies: Optional[List[str]] = Field(default=None, max_length=500)
     role_label: Optional[str] = Field(default=None, min_length=1, max_length=120)
     role_note: Optional[str] = Field(default=None, max_length=500)
+    # Role resumes: "" clears the location (makes it the general version). Applies to this version only.
+    location: Optional[str] = Field(default=None, max_length=80)
+    # Role resumes: the name employers see, for every version of the role. "" restores the generated name.
+    attachment_name: Optional[str] = Field(default=None, max_length=150)
 
 
 class ReplaceResumeRequest(CamelModel):
@@ -254,6 +273,10 @@ class MatchRoleResumeRequest(CamelModel):
     technologies: List[str] = Field(default_factory=list, max_length=100)
     responsibilities: List[str] = Field(default_factory=list, max_length=100)
     requirements: str = Field(default="", max_length=20000)
+    # The listing's own location field (job board metadata / JSON-LD), most reliable when present.
+    location: Optional[str] = Field(default=None, max_length=300)
+    # A location stated by the application form, if any.
+    form_location: Optional[str] = Field(default=None, max_length=300)
 
 
 class MatchRoleResumeResponse(CamelModel):
@@ -261,3 +284,10 @@ class MatchRoleResumeResponse(CamelModel):
     confidence: Literal["high", "medium", "low", "none"]
     reason: str
     gaps: List[str] = Field(default_factory=list)
+    # Why this file: the role it belongs to, the job location detected, the version's location when it matched
+    # (None = the role's default was used), and the file name employers will see.
+    role_label: Optional[str] = None
+    location: Optional[str] = None
+    matched_location: Optional[str] = None
+    used_default: bool = False
+    file_name: Optional[str] = None

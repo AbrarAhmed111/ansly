@@ -20,7 +20,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Alert, Button, Card, Chip, Field, Input, KeyHint, Select, Textarea } from '@/components/ui'
 import { useConfirm } from '@/components/dialog'
 import { GmailStatus } from '@/components/email-connection'
-import { useRoleResumes } from '@/components/resume/role-resumes'
+import { roleResumeLabel, useRoleResumes } from '@/components/resume/role-resumes'
 import {
   analyzeJobOutreach,
   composeJobOutreach,
@@ -320,7 +320,7 @@ export default function JobOutreachPage() {
   const portal = job?.application_method === 'portal'
   const analysisFailed = result?.error_code === 'analysis_failed'
   const libraryItems = library.items?.length
-    ? library.items.map((resume) => ({ id: resume.id, label: resume.roleLabel ?? null, name: resume.name }))
+    ? library.items.map((resume) => ({ id: resume.id, label: roleResumeLabel(resume) || null, name: resume.name }))
     : (result?.resumes ?? []).map((resume) => ({ id: resume.id, label: resume.label, name: resume.name }))
   const edits = {
     recipient,
