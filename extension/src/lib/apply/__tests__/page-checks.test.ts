@@ -167,4 +167,46 @@ describe('AgentRunner page checks', () => {
     expect(runner.run.history[0]!.results.join(' ')).toContain('no cover letter added yet')
     expect(runner.run.status).toBe('paused')
   })
+
+  it('holds a plain click on "Submit your application" too, and opens the "Add" control', async () => {
+    document.body.innerHTML = INDEED_REVIEW.replace(
+      '<a href="/documents" aria-label="Edit supporting documents">Edit</a>',
+      '<a class="link">Add</a>',
+    )
+    const add = document.querySelector<HTMLElement>('a.link')!
+    const addClicked = vi.fn()
+    add.addEventListener('click', addClicked)
+    const submitClicked = vi.fn()
+    document.querySelector('button')!.addEventListener('click', submitClicked)
+    let calls = 0
+    const step = vi.fn().mockImplementation(async (request: { snapshot: string }) => {
+      calls += 1
+      const index = Number(/\[(\d+)\][^\n]*Submit your application/.exec(request.snapshot)![1])
+      if (calls === 1) return { ok: true, data: { thought: '', status: 'Submitting', phase: 'submitting', actions: [{ type: 'click', index, reason: 'final' }] } }
+      return { ok: true, data: { thought: '', status: 'Paused', phase: 'blocked', actions: [{ type: 'ask_user', question: 'stop', reason: 'test' }] } }
+    })
+    const runner = new AgentRunner(deps({ step }), newRun({ id: 'run3', job, mode: 'normal', submitAllowed: true, resume: null }))
+    await runner.start()
+
+    expect(submitClicked).not.toHaveBeenCalled()
+    expect(addClicked).toHaveBeenCalledTimes(1)
+    expect(runner.run.coverLetterHolds).toBe(1)
+  })
+})
+
+describe('cover letter page notes', () => {
+  it('tells the planner to fill an empty cover letter box', () => {
+    document.body.innerHTML = `<main><h1>Add supporting documents</h1>
+      <label for="cl">Cover letter</label><textarea id="cl"></textarea><button>Continue</button></main>`
+    expect(pageCheckNotes(document, null).join(' ')).toContain('cover letter box on this page is empty')
+    document.querySelector('textarea')!.value = 'Dear hiring team'
+    expect(pageCheckNotes(document, null)).toEqual([])
+  })
+
+  it('after Ansly opened the section, tells the planner to write one instead of continuing', () => {
+    document.body.innerHTML = `<main><h1>Supporting documents</h1>
+      <button>Write cover letter</button><button>Upload cover letter</button><button>Continue</button></main>`
+    expect(pageCheckNotes(document, null, true, false)).toEqual([])
+    expect(pageCheckNotes(document, null, true, true).join(' ')).toContain('Ansly opened this section to add a cover letter')
+  })
 })

@@ -18,6 +18,7 @@ import { snapshotPage, type PageSnapshot } from './snapshot'
 export const MAX_AGENT_STEPS = 45
 const MAX_SNAPSHOT_CHARS = 70_000
 const STUCK_REPEATS = 4
+const MAX_COVER_LETTER_HOLDS = 3
 
 /** Why Ansly picked this resume: its role, and the job location it matched (or the role's default). */
 export interface ResumeChoice {
@@ -243,7 +244,7 @@ export class AgentRunner {
         }
 
         const snapshot = snapshotPage(doc, { ignore: this.deps.ignore, starred: this.deps.starred?.() ?? [] })
-        const notes = pageCheckNotes(doc, this.run.resume?.fileName, this.run.resumeUploads > 0)
+        const notes = pageCheckNotes(doc, this.run.resume?.fileName, this.run.resumeUploads > 0, (this.run.coverLetterHolds ?? 0) > 0)
         if (notes.length) snapshot.text = [...notes, snapshot.text].join('\n')
         const fingerprints = [...this.run.fingerprints, snapshot.fingerprint].slice(-STUCK_REPEATS)
         if (fingerprints.length === STUCK_REPEATS && fingerprints.every((f) => f === snapshot.fingerprint)) {
@@ -347,8 +348,8 @@ export class AgentRunner {
         this.deps.navigate(outcome.url)
         return false
       case 'submit':
-        // The page says no cover letter was added: write one before submitting (twice at most, then let it go).
-        if (coverLetterMissing(this.deps.doc) && (this.run.coverLetterHolds ?? 0) < 2) {
+        // The page says no cover letter was added: write one before submitting (3 times at most, then let it go).
+        if (coverLetterMissing(this.deps.doc) && (this.run.coverLetterHolds ?? 0) < MAX_COVER_LETTER_HOLDS) {
           this.run = { ...this.run, coverLetterHolds: (this.run.coverLetterHolds ?? 0) + 1 }
           const control = findSupportingDocumentsControl(this.deps.doc)
           if (control) {

@@ -9,7 +9,7 @@
  */
 
 import { isHidden } from '../detection/classify'
-import { cleanText } from '../detection/question'
+import { cleanText, extractQuestion } from '../detection/question'
 import { allRoots } from '../detection/scan'
 import { findResumeInputs, isIndeedResumeSelectionStep } from './resume'
 
@@ -107,7 +107,48 @@ export function coverLetterMissing(doc: Document): boolean {
   return NO_COVER_LETTER.test(pageText(doc))
 }
 
-const CONTROLS = 'button, a[href], [role="button"], [role="link"]'
+// Indeed renders some section controls ("Add") as an anchor without an href.
+const CONTROLS = 'button, a, [role="button"], [role="link"]'
+// No trailing \b: adjacent controls' text can run together ("Write cover letterUpload").
+const COVER_LETTER = /\bcover\s*letter/i
+const FINAL_SUBMIT = /\b(?:submit|send)\s+(?:your\s+|my\s+|the\s+)?application\b/i
+const TEXT_FIELDS = 'textarea, [contenteditable]:not([contenteditable="false"]), [role="textbox"]'
+
+function fieldText(el: HTMLElement): string {
+  if (el instanceof HTMLTextAreaElement) return el.value
+  return el.innerText ?? el.textContent ?? ''
+}
+
+function fieldQuestion(el: HTMLElement): string {
+  try {
+    return extractQuestion(el).text
+  } catch {
+    return ''
+  }
+}
+
+/** A visible, empty text box for a cover letter (the planner must write it). */
+export function emptyCoverLetterField(doc: Document): HTMLElement | null {
+  for (const root of allRoots(doc)) {
+    for (const el of root.querySelectorAll<HTMLElement>(TEXT_FIELDS)) {
+      if (isHidden(el) || fieldText(el).trim().length > 0) continue
+      const label = [fieldQuestion(el), el.getAttribute('aria-label'), el.getAttribute('placeholder'), el.getAttribute('name'), el.id]
+        .filter(Boolean)
+        .join(' ')
+      if (COVER_LETTER.test(label)) return el
+    }
+  }
+  return null
+}
+
+/** The page has the control that sends the application (Indeed's review step). */
+function hasFinalSubmit(doc: Document): boolean {
+  return allRoots(doc).some((root) =>
+    [...root.querySelectorAll<HTMLElement>('button, [role="button"], input[type="submit"]')].some(
+      (el) => !isHidden(el) && FINAL_SUBMIT.test(controlLabel(el) || (el as HTMLInputElement).value || ''),
+    ),
+  )
+}
 
 function controlLabel(el: HTMLElement): string {
   return cleanText(el.getAttribute('aria-label') || el.innerText || el.textContent || el.getAttribute('title') || '')
@@ -149,8 +190,16 @@ export function findSupportingDocumentsControl(doc: Document): HTMLElement | nul
   return null
 }
 
-/** Notes added to the snapshot so the planner sees what Ansly checked. */
-export function pageCheckNotes(doc: Document, expectedResume: string | null | undefined, uploaded = true): string[] {
+/**
+ * Notes added to the snapshot so the planner sees what Ansly checked. `coverLetterOpened`: Ansly held a submit and
+ * opened the supporting documents section to add a cover letter during this run.
+ */
+export function pageCheckNotes(
+  doc: Document,
+  expectedResume: string | null | undefined,
+  uploaded = true,
+  coverLetterOpened = false,
+): string[] {
   const notes: string[] = []
   const resume = checkAttachedResume(doc, expectedResume, uploaded)
   if (resume.kind === 'unverified') {
@@ -172,6 +221,17 @@ export function pageCheckNotes(doc: Document, expectedResume: string | null | un
     notes.push(
       'ANSLY CHECK: no cover letter is added yet. Do not submit: open the supporting documents / cover letter ' +
         'section (its Edit or Add control), choose to write a cover letter, and fill it.',
+    )
+  } else if (emptyCoverLetterField(doc)) {
+    notes.push(
+      'ANSLY CHECK: the cover letter box on this page is empty. Fill it now with `fill`: a 120-220 word cover ' +
+        'letter written for this job from the candidate profile, then save/continue.',
+    )
+  } else if (coverLetterOpened && !hasFinalSubmit(doc) && COVER_LETTER.test(pageText(doc))) {
+    notes.push(
+      'ANSLY CHECK: Ansly opened this section to add a cover letter because none was added. Choose to write one ' +
+        '("Write cover letter", "Type", "Write" or similar; not upload), fill it with a 120-220 word cover letter ' +
+        'for this job, then save/continue. Do not go back or continue without writing it.',
     )
   }
   return notes

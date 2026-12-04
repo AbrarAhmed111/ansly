@@ -15,6 +15,9 @@ import { cleanText, optionLabel } from '../detection/question'
 import { allRoots } from '../detection/scan'
 import { fillChoice, fillField, readFieldValue } from '../fill'
 
+/** Labels of a control that sends the application ("Submit your application", "Send application"). */
+const FINAL_SUBMIT = /\b(?:submit|send)\s+(?:your\s+|my\s+|the\s+)?application\b/i
+
 export type StepOutcome =
   | { kind: 'continue' }
   | { kind: 'ask_user'; question: string }
@@ -273,6 +276,11 @@ export async function executeActions(actions: AgentAction[], ctx: ExecuteContext
           if (disabled) {
             results.push(`click [${action.index}]: control is disabled ✗ (a required field is probably missing)`)
             break
+          }
+          // The final submit always goes through the runner (approval, cover letter check), even when the
+          // planner sends it as a plain click.
+          if (FINAL_SUBMIT.test(elementLabel(el))) {
+            return { results, outcome: { kind: 'submit', element: el, label: elementLabel(el) } }
           }
           realClick(el)
           results.push(`clicked [${action.index}] "${elementLabel(el)}" ✓`)
