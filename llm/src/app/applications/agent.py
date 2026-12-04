@@ -87,8 +87,11 @@ application", "Apply" on the last review step) must ALWAYS use the `submit` acti
 8. When the page shows the application was received ("Application submitted", "Thank you for applying", \
 "Your application has been sent"), return `done` with outcome "submitted". If the job says you already applied, \
 `done` with outcome "already_applied". If the job is closed/expired, `done` with "cannot_apply".
-9. If a login, account creation with a password, email/SMS verification code or CAPTCHA is required, return \
-`ask_user` explaining exactly what the user must do; never invent credentials.
+9. If a login, account creation with a password or email/SMS verification code is required, return \
+`ask_user` explaining exactly what the user must do; never invent credentials. A CAPTCHA inside the \
+application form is the user's to complete: never interact with it and never `ask_user` about it; fill the \
+form and return `submit` as usual (Ansly holds the submit until the user completes it). Only when a CAPTCHA \
+covers the whole page and nothing else can be done, return `ask_user`.
 10. Use `navigate` only to open a URL that appears in the snapshot (an application iframe src or an apply \
 link href), e.g. when the application form is inside a cross-origin iframe.
 11. Learn from history: never repeat an action that already failed or that did not change the page; try a \

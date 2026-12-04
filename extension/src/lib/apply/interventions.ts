@@ -90,6 +90,49 @@ export function detectCaptcha(doc: Document): Intervention | null {
   return null
 }
 
+/** Response tokens the reCAPTCHA, hCaptcha and Turnstile widgets write once the user completes them. */
+const CAPTCHA_TOKENS =
+  '[name="g-recaptcha-response"], [name="h-captcha-response"], [name="cf-turnstile-response"]'
+const CAPTCHA_MARKER = /captcha|recaptcha|hcaptcha|turnstile/i
+const FORM_FIELDS =
+  'input:not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="reset"]):not([type="image"]), textarea, select'
+
+/** The user completed a CAPTCHA widget on the page (its response token is filled in). */
+export function captchaSolved(doc: Document): boolean {
+  return allRoots(doc).some((root) =>
+    [...root.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(CAPTCHA_TOKENS)].some(
+      (field) => field.value.trim().length > 0,
+    ),
+  )
+}
+
+/** A visible CAPTCHA the user has not completed yet: the application must not be submitted. */
+export function captchaBlocksSubmit(doc: Document): boolean {
+  return detectCaptcha(doc) !== null && !captchaSolved(doc)
+}
+
+function isCaptchaField(field: HTMLElement): boolean {
+  for (let node: Element | null = field; node; node = node.parentElement) {
+    const attrs = `${node.id} ${node.getAttribute('class') ?? ''} ${node.getAttribute('name') ?? ''}`
+    if (CAPTCHA_MARKER.test(attrs)) return true
+  }
+  return false
+}
+
+/**
+ * A CAPTCHA that guards the whole page (a challenge screen with no application form to fill): Ansly can do
+ * nothing until the user completes it. A CAPTCHA inside an application form is not a gate: Ansly fills the
+ * form and only holds the submit.
+ */
+export function detectCaptchaGate(doc: Document): Intervention | null {
+  const captcha = detectCaptcha(doc)
+  if (!captcha || captchaSolved(doc)) return null
+  const hasForm = allRoots(doc).some((root) =>
+    [...root.querySelectorAll<HTMLElement>(FORM_FIELDS)].some((field) => !isCaptchaField(field) && isRendered(field)),
+  )
+  return hasForm ? null : captcha
+}
+
 export function detectLoginOrSession(doc: Document): Intervention | null {
   const text = `${doc.title} ${doc.body?.innerText ?? ''}`.toLowerCase()
   if (/\b(two[- ]factor|2fa|verification code|enter the code)\b/.test(text)) {

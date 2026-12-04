@@ -455,7 +455,7 @@ export function ApplyCard({
             {run.status === 'awaiting_submit' && (
               <>
                 <div className="agent-callout ready">
-                  <strong>Ready to submit</strong>
+                  <strong>{run.pause?.title ?? 'Ready to submit'}</strong>
                   <span>{run.pause?.detail ?? 'Everything is filled in. Review the page, then submit.'}</span>
                 </div>
                 <div className="tailor-actions">
