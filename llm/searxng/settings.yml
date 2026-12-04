@@ -1,0 +1,16 @@
+# Minimal SearXNG settings for Ansly: everything else comes from SearXNG's defaults.
+use_default_settings: true
+
+server:
+  # Overridden by the SEARXNG_SECRET environment variable.
+  secret_key: "change-me-local-only"
+  # The API is the only client; the bot limiter would block its bursts of queries.
+  limiter: false
+  image_proxy: false
+
+search:
+  safe_search: 0
+  # Ansly reads results as JSON; without "json" here SearXNG answers 403.
+  formats:
+    - html
+    - json

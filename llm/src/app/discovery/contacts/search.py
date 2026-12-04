@@ -1,9 +1,10 @@
 """
-Web search for contact research, through a paid search API the server is configured with.
+Web search for contact research, through a search API the server is configured with.
 
-Ansly never scrapes a search engine's result pages. One provider is used, chosen by which key is set:
-SERPER_API_KEY (Google results through Serper) or BRAVE_SEARCH_API_KEY (Brave Search API). With neither, research
-still reads the company's own website; it just cannot find recruiters or LinkedIn announcements.
+Ansly's own code never scrapes a search engine's result pages. One provider is used, chosen by which setting is
+present, in this order: SERPER_API_KEY (Google results through Serper), BRAVE_SEARCH_API_KEY (Brave Search API), or
+SEARXNG_URL (a self-hosted SearXNG instance: free, no key, it queries public engines from that server's IP). With
+none, research still reads the company's own website; it just cannot find recruiters or LinkedIn announcements.
 """
 
 import logging
@@ -95,10 +96,40 @@ class BraveProvider(SearchProvider):
                 for i in items if isinstance(i, dict) and i.get("url")]
 
 
+class SearxngProvider(SearchProvider):
+    """GET {SEARXNG_URL}/search?format=json on a self-hosted SearXNG. Its settings.yml must list json under
+    search.formats, or SearXNG answers 403."""
+
+    name = "searxng"
+
+    def __init__(self, base_url: str):
+        self.base_url = base_url.rstrip("/")
+
+    async def search(self, client: httpx.AsyncClient, query: str) -> List[SearchResult]:
+        try:
+            response = await client.get(f"{self.base_url}/search", timeout=20.0,
+                                        params={"q": query, "format": "json", "language": "en", "safesearch": "0"},
+                                        headers={"Accept": "application/json"})
+        except httpx.HTTPError as e:
+            raise SearchError("search_unreachable") from e
+        if response.status_code == 403:
+            raise SearchError("searxng_json_disabled")
+        self._check(response)
+        try:
+            items = (response.json() or {}).get("results") or []
+        except ValueError as e:
+            raise SearchError("search_failed") from e
+        return [SearchResult(title=str(i.get("title") or ""), url=str(i.get("url") or ""),
+                             snippet=str(i.get("content") or ""), query=query)
+                for i in items[:RESULTS_PER_QUERY] if isinstance(i, dict) and i.get("url")]
+
+
 def get_provider() -> Optional[SearchProvider]:
     settings = get_settings()
     if settings.SERPER_API_KEY:
         return SerperProvider(settings.SERPER_API_KEY)
     if settings.BRAVE_SEARCH_API_KEY:
         return BraveProvider(settings.BRAVE_SEARCH_API_KEY)
+    if settings.SEARXNG_URL:
+        return SearxngProvider(settings.SEARXNG_URL)
     return None

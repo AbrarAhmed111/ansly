@@ -1,0 +1,16 @@
+# Self-hosted SearXNG for Find Direct Contact (free, no API key).
+#   docker compose -f llm/searxng/docker-compose.yml up -d
+# then set SEARXNG_URL=http://localhost:8888 in llm/.env. Bound to 127.0.0.1 so it is not an open search proxy;
+# in a hosted deploy, keep it on a private network the API can reach and never expose it publicly.
+services:
+  searxng:
+    image: searxng/searxng:latest
+    container_name: ansly-searxng
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8888:8080"
+    volumes:
+      - ./settings.yml:/etc/searxng/settings.yml:ro
+    environment:
+      # Change this for any shared deploy: SearXNG signs its cookies with it.
+      - SEARXNG_SECRET=${SEARXNG_SECRET:-change-me-local-only}

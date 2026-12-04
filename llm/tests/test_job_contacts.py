@@ -9,7 +9,7 @@ from src.app.api.routes import job_contacts as routes
 from src.app.core.auth import AuthUser, get_current_user
 from src.app.discovery.contacts import evidence, research
 from src.app.discovery.contacts.domain import host_matches_company, website_from
-from src.app.discovery.contacts.search import BraveProvider, SearchError, SearchResult, SerperProvider
+from src.app.discovery.contacts.search import BraveProvider, SearchError, SearchResult, SearxngProvider, SerperProvider
 from src.app.main import app
 from tests.fakes import USER_ID, FakeRest
 
@@ -46,6 +46,23 @@ async def test_serper_and_brave_results_normalize():
     async with httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(200, json=brave))) as c:
         found = await BraveProvider("k").search(c, "q")
     assert found[0].snippet == "About"
+
+
+async def test_searxng_results_normalize_and_403_means_json_disabled():
+    seen = {}
+
+    def answer(request):
+        seen["url"] = str(request.url)
+        return httpx.Response(200, json={"results": [{"title": "XYZ", "url": "https://xyztech.io", "content": "Hi"}]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as c:
+        found = await SearxngProvider("http://searx.local/").search(c, "q")
+    assert seen["url"].startswith("http://searx.local/search?") and "format=json" in seen["url"]
+    assert found[0].url == "https://xyztech.io" and found[0].snippet == "Hi"
+    async with httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(403))) as c:
+        with pytest.raises(SearchError) as caught:
+            await SearxngProvider("http://searx.local").search(c, "q")
+    assert caught.value.code == "searxng_json_disabled"
 
 
 @pytest.mark.parametrize("code, error", [(429, "search_rate_limited"), (401, "search_key_rejected"),

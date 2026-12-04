@@ -49,6 +49,7 @@ const ERROR_TEXT: Record<string, string> = {
   search_out_of_credits: 'The search API has no credits left; only the company website was read.',
   search_failed: 'Some searches failed.',
   search_unreachable: 'The search service could not be reached.',
+  searxng_json_disabled: 'SearXNG refused JSON results; add json to search.formats in its settings.yml.',
   site_unreachable: 'The company website could not be read.',
   unexpected: 'Research stopped early.',
 }
@@ -282,8 +283,8 @@ export function ContactsSheet({
         {result && !result.search_enabled && result.status !== 'running' && (
           <Alert tone="warning" title="Company website only">
             Web search isn&apos;t set up on the server, so Ansly read only {posting?.company_name}&apos;s own site and
-            this listing. Add SERPER_API_KEY or BRAVE_SEARCH_API_KEY to the API to find recruiters and LinkedIn hiring
-            posts too.
+            this listing. Set SEARXNG_URL (free, self-hosted), SERPER_API_KEY or BRAVE_SEARCH_API_KEY on the API to find
+            recruiters and LinkedIn hiring posts too.
           </Alert>
         )}
 

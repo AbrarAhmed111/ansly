@@ -36,10 +36,11 @@ class Settings(BaseSettings):
     # Job Discovery's shared board cache (job_boards / job_postings) is server-only: writes and reads of those
     # tables use this key, never a user's token. Discovery endpoints answer 503 until it is set.
     SUPABASE_SERVICE_ROLE_KEY: str = ""
-    # Find Direct Contact: one web-search API key (Serper is preferred when both are set). Without one, contact
-    # research reads only the company's own website.
+    # Find Direct Contact: one web-search provider, tried in this order: Serper, Brave, then a self-hosted SearXNG
+    # (free, no key; e.g. http://localhost:8888). Without any, contact research reads only the company's own website.
     SERPER_API_KEY: str = ""
     BRAVE_SEARCH_API_KEY: str = ""
+    SEARXNG_URL: str = ""
 
     # Gmail sending for Leads (send-only scope). Create an OAuth "Web application" client in Google Cloud; its
     # authorized redirect URI is the web app's /settings/email/callback page.
