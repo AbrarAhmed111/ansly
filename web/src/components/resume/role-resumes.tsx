@@ -319,8 +319,15 @@ export function RoleResumeDialog({
               className="sr-only"
               onChange={(e) => setFile(e.target.files?.[0] ?? null)}
             />
-            <Button type="button" variant="secondary" icon={Upload} onClick={() => input.current?.click()}>
-              {file ? file.name : 'Choose file'}
+            <Button
+              type="button"
+              variant="secondary"
+              className="w-full min-w-0 !justify-start"
+              title={file?.name}
+              onClick={() => input.current?.click()}
+            >
+              <Upload className="h-4 w-4 shrink-0" aria-hidden />
+              <span className="min-w-0 truncate">{file ? file.name : 'Choose file'}</span>
             </Button>
           </Field>
         )}
