@@ -266,14 +266,13 @@ export default function SavedAnswersPage() {
             aria-label="Search saved answers"
             className="flex-1"
           />
-          <span className="shrink-0 tabular-nums text-muted">
-            {filtered?.length ?? 0}
-            {query && ` of ${items.length}`}
+          <span className="shrink-0 tabular-nums text-muted" aria-live="polite">
+            {query ? `${filtered?.length ?? 0} of ${items.length}` : `${items.length} ${items.length === 1 ? 'answer' : 'answers'}`}
           </span>
         </div>
       )}
 
-      <ErrorText>{error}</ErrorText>
+      {error && <div className="mb-4"><ErrorText>{error}</ErrorText></div>}
 
       <div className="stagger space-y-3">
         {items === null &&

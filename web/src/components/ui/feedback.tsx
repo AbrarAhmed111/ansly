@@ -100,11 +100,11 @@ export function Kbd({ children }: { children: ReactNode }) {
 /** A keyboard shortcut hint: keys followed by what they do. Hidden on small screens. */
 export function KeyHint({ keys, children }: { keys: ReactNode[]; children?: ReactNode }) {
   return (
-    <span className="hidden items-center gap-1 text-caption text-subtle sm:flex">
+    <span className="hidden shrink-0 items-center gap-1 text-caption text-subtle sm:flex">
       {keys.map((k, i) => (
         <Kbd key={i}>{k}</Kbd>
       ))}
-      {children && <span className="ml-0.5">{children}</span>}
+      {children && <span className="ml-0.5 whitespace-nowrap">{children}</span>}
     </span>
   )
 }

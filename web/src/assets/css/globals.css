@@ -25,6 +25,12 @@
     text-rendering: optimizeLegibility;
   }
 
+  /* Thin scrollbars in the theme's colours, for the page and every scrolling panel. */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: rgb(var(--border-strong)) transparent;
+  }
+
   ::selection {
     background: rgb(var(--accent) / 0.2);
   }

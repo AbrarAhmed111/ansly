@@ -1,6 +1,6 @@
 'use client'
 
-import { FileJson, Upload } from 'lucide-react'
+import { ChevronRight, FileJson, Upload } from 'lucide-react'
 import { useRef, useState } from 'react'
 import toast from 'react-hot-toast'
 import { Alert, Button, ErrorText, Textarea } from '@/components/ui'
@@ -173,8 +173,11 @@ export function ProfileJsonImport({ userId, onImported }: { userId: string; onIm
         </div>
       )}
 
-      <details className="rounded-lg border border-border bg-surface p-3">
-        <summary className="cursor-pointer font-medium">View JSON format and example</summary>
+      <details className="group rounded-lg border border-border bg-surface p-3">
+        <summary className="flex cursor-pointer list-none items-center gap-1.5 rounded-md text-body-sm font-medium text-fg transition-colors hover:text-accent [&::-webkit-details-marker]:hidden">
+          <ChevronRight className="h-3.5 w-3.5 shrink-0 text-subtle transition-transform duration-200 group-open:rotate-90" aria-hidden />
+          View JSON format and example
+        </summary>
         <div className="mt-3 space-y-3 text-body-sm">
           <p>Use a JSON object with optional version 1. Every profile field is optional. Unknown keys are reported and ignored; account IDs, roles, permissions and ownership are never imported.</p>
           <div>

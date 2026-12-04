@@ -624,7 +624,7 @@ export default function LeadsPage() {
       ) : (
         <section className="space-y-4" aria-label="Leads">
           <Card className="space-y-3 p-4">
-            <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
+            <div className="flex flex-col gap-3 xl:flex-row xl:items-center">
               <div className="min-w-0 flex-1">
                 {/* 34px tall, like the filter controls beside it. */}
                 <SearchInput
@@ -635,7 +635,7 @@ export default function LeadsPage() {
                   className="[&_input]:h-[34px]"
                 />
               </div>
-              <div className="flex flex-wrap items-center gap-2 lg:shrink-0 lg:flex-nowrap">
+              <div className="flex flex-wrap items-center gap-2 xl:shrink-0 xl:flex-nowrap">
                 <SegmentedControl label="Status" size="sm" options={STATUS_OPTIONS} value={statusFilter} onChange={setStatusFilter} />
                 <SegmentedControl label="Contact" size="sm" options={CONTACT_OPTIONS} value={contactFilter} onChange={setContactFilter} />
                 <Select

@@ -71,7 +71,7 @@ export function DiscoveryFilters({
   return (
     <Card className="space-y-5">
       <div className="flex items-center justify-between gap-2">
-        <h2 className="text-h5">Filters</h2>
+        <h2 className="text-title">Filters</h2>
         <div className="flex items-center gap-1">
           {count > 0 && (
             <Button variant="ghost" size="sm" icon={RotateCcw} onClick={() => onChange({ ...DEFAULT_SEARCH, status: state.status })}>

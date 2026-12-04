@@ -17,7 +17,7 @@ import {
 } from 'lucide-react'
 import Link from 'next/link'
 import { useEffect, useRef, useState } from 'react'
-import { Alert, Button, Card, Chip, Field, Input, KeyHint, Select, Textarea } from '@/components/ui'
+import { Alert, Button, Card, Chip, Field, Input, KeyHint, PageHeader, Select, Textarea } from '@/components/ui'
 import { useConfirm } from '@/components/dialog'
 import { GmailStatus } from '@/components/email-connection'
 import { roleResumeLabel, useRoleResumes } from '@/components/resume/role-resumes'
@@ -342,17 +342,11 @@ export default function JobOutreachPage() {
   return (
     <div className="animate-fade-up space-y-6 pb-24">
       {confirmDialog}
-      <header className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <p className="text-caption font-semibold uppercase tracking-wide text-accent">Job Outreach</p>
-          <h1 className="mt-1 text-h1">Apply from a pasted job ad</h1>
-          <p className="mt-2 max-w-2xl text-body-sm text-muted">
-            Paste the complete advertisement. Ansly finds who to email and how they want it, picks your best resume,
-            and writes an email grounded in your profile.
-          </p>
-        </div>
-        <GmailStatus returnTo="/job-outreach" />
-      </header>
+      <PageHeader
+        title="Job Outreach"
+        description="Paste a complete job ad. Ansly finds who to email and how they want it, picks your best resume, and writes an email grounded in your profile."
+        actions={<GmailStatus returnTo="/job-outreach" />}
+      />
 
       {!result && (
         <Card className="space-y-4">

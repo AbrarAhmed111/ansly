@@ -167,8 +167,8 @@ export default function ExtensionPage() {
       />
 
       <Card className="mb-6 overflow-hidden p-0">
-        <div className="grid lg:grid-cols-[minmax(0,1.15fr)_minmax(320px,0.85fr)]">
-          <div className="border-b border-border p-6 lg:border-b-0 lg:border-r">
+        <div className="grid xl:grid-cols-[minmax(0,1.15fr)_minmax(320px,0.85fr)]">
+          <div className="border-b border-border p-6 xl:border-b-0 xl:border-r">
             <div className="flex flex-wrap items-start gap-4">
               {!checked ? (
                 <span className="flex h-12 w-12 items-center justify-center rounded-xl border border-border bg-surface-muted">

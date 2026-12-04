@@ -518,7 +518,6 @@ export default function JobDiscoveryPage() {
   return (
     <div className="mx-auto max-w-7xl">
       <PageHeader
-        eyebrow="Jobs"
         title="Job Discovery"
         description="Jobs from worldwide job feeds and hundreds of company career boards, refreshed automatically, de-duplicated, checked for closed listings, and scored against your profile."
         actions={
@@ -538,19 +537,42 @@ export default function JobDiscoveryPage() {
       <div className={clsx('grid gap-6', view.filtersOpen && 'lg:grid-cols-[300px_minmax(0,1fr)]')}>
         {view.filtersOpen && (
         <aside className="lg:sticky lg:top-6 lg:max-h-[calc(100vh-3rem)] lg:self-start lg:overflow-y-auto">
-          <DiscoveryFilters
-            state={search}
-            onChange={setSearch}
-            roles={roles}
-            onRolesChange={setRoles}
-            onSaveDefaults={() => void saveDefaults()}
-            saving={savingDefaults}
-          />
+          {profileLoaded ? (
+            <DiscoveryFilters
+              state={search}
+              onChange={setSearch}
+              roles={roles}
+              onRolesChange={setRoles}
+              onSaveDefaults={() => void saveDefaults()}
+              saving={savingDefaults}
+            />
+          ) : (
+            // Your saved filters are still loading: editable defaults here would be overwritten a moment later.
+            <div className="space-y-5 rounded-xl border border-border bg-surface p-5 shadow-card" aria-busy="true" aria-label="Loading filters">
+              <Skeleton className="h-5 w-20" />
+              {[0, 1, 2].map((i) => (
+                <div key={i} className="space-y-2">
+                  <Skeleton className="h-3.5 w-24" />
+                  <div className="flex flex-wrap gap-1.5">
+                    {['w-16', 'w-20', 'w-14', 'w-24'].map((w) => <Skeleton key={w} className={clsx('h-6 rounded-full', w)} />)}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </aside>
         )}
 
         <section className="min-w-0 space-y-6">
-          <BoardsPanel boards={boards} now={now} onAdded={(board) => setBoards((current) => [...current, board])} />
+          {profileLoaded ? (
+            <BoardsPanel boards={boards} now={now} onAdded={(board) => setBoards((current) => [...current, board])} />
+          ) : (
+            <div className="space-y-3 rounded-xl border border-border bg-surface p-5 shadow-card" aria-busy="true" aria-label="Loading sources">
+              <Skeleton className="h-5 w-20" />
+              <Skeleton className="h-3.5 w-full" />
+              <Skeleton className="h-3.5 w-2/3" />
+            </div>
+          )}
 
           <div className="flex flex-wrap items-center gap-3">
             <SearchInput value={search.q} onChange={(q) => setSearch({ ...search, q })} icon={Search}
@@ -576,7 +598,8 @@ export default function JobDiscoveryPage() {
           {run && running && (
             <div className="space-y-1.5" aria-live="polite">
               <p className="text-caption text-muted">
-                Finding jobs in the background: {run.boards_checked} of {run.summary.total_boards || '…'} sources read ·{' '}
+                Finding jobs in the background:{' '}
+                {run.summary.total_boards ? `${run.boards_checked} of ${run.summary.total_boards}` : run.boards_checked} sources read ·{' '}
                 {run.discovered_count.toLocaleString()} new so far. Results update as they arrive.
               </p>
               <div className="h-1 overflow-hidden rounded-full bg-surface-muted">
@@ -598,7 +621,7 @@ export default function JobDiscoveryPage() {
 
           {loadError && <Alert tone="danger">{loadError}</Alert>}
 
-          {!page && loading && (
+          {!page && (loading || !profileLoaded) && !loadError && (
             <div className="space-y-4">
               <Skeleton className="h-40 w-full" />
               <Skeleton className="h-40 w-full" />
@@ -658,6 +681,17 @@ export default function JobDiscoveryPage() {
                 running
                   ? 'Jobs appear here as each source is read. Your filters already apply to them.'
                   : 'Loosen a filter, or refresh to look for new listings.'
+              }
+              action={
+                running ? undefined : activeFilterCount({ ...search, status: 'all' }) > 0 ? (
+                  <Button variant="secondary" icon={X} onClick={() => setSearch({ ...DEFAULT_SEARCH, status: search.status })}>
+                    Clear filters
+                  </Button>
+                ) : (
+                  <Button variant="secondary" icon={RefreshCw} onClick={() => void startRefresh()}>
+                    Refresh now
+                  </Button>
+                )
               }
             />
           )}

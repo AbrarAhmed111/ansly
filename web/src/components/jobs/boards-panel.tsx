@@ -69,10 +69,10 @@ export function BoardsPanel({
     <Card className="space-y-3">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
-          <h2 className="text-h5">Sources</h2>
+          <h2 className="text-title">Sources</h2>
           <p className="mt-1 text-caption text-muted">
             {feeds.map((f) => PROVIDER_NAMES[f.provider] ?? f.company_name).join(', ') || 'Job feeds'} and {companies.length} company career
-            boards. Checked automatically, {timeAgo(lastChecked, now)}. The same job found on two sources is shown once.
+            boards. {lastChecked ? `Checked automatically, ${timeAgo(lastChecked, now)}.` : 'Checked automatically once a refresh runs.'} The same job found on two sources is shown once.
           </p>
         </div>
         {failing.length > 0 && (

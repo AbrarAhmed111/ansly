@@ -2,11 +2,11 @@
 
 import { BRIDGE_EXTENSION, BRIDGE_WEB, type ExtensionToWebMessage, type FullProfile, type MissingTarget, type ResumeRecord, type SaveMissingRequest } from '@ansly/types'
 import { clsx } from 'clsx'
-import { ArrowRight, Check, FileText, Puzzle, ShieldCheck, Sparkles, UserRound } from 'lucide-react'
+import { ArrowRight, Check, ChevronRight, FileText, Puzzle, ShieldCheck, Sparkles, UserRound } from 'lucide-react'
 import Link from 'next/link'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import toast from 'react-hot-toast'
-import { Alert, Button, Card, Chip, ErrorText, Input, PageHeader, Skeleton, StepMarker, buttonStyles } from '@/components/ui'
+import { Alert, Button, Card, Chip, ErrorText, Input, PageHeader, Skeleton, StepMarker, buttonStyles, focusRing } from '@/components/ui'
 import { ProfileJsonImport } from '@/components/profile-json-import'
 import { getMasterResume, saveMissing, trackEvent } from '@/lib/api'
 import { errorMessage, plural } from '@/lib/format'
@@ -70,7 +70,7 @@ function StepCard({ n, title, state, icon: Icon, children, onSkip }: {
               <Icon className="h-4 w-4 text-subtle" aria-hidden />
               {title}
             </h2>
-            {onSkip && state !== 'done' && <button className="text-body-sm text-muted underline-offset-2 hover:underline" onClick={onSkip}>Skip for now</button>}
+            {onSkip && state !== 'done' && <button type="button" className={clsx('rounded text-body-sm text-muted underline-offset-2 hover:text-fg hover:underline', focusRing)} onClick={onSkip}>Skip for now</button>}
           </div>
           {children && <div className="mt-2 leading-relaxed text-muted">{children}</div>}
         </div>
@@ -156,6 +156,9 @@ export default function SetupPage() {
   const active = order.find((k) => !finished(k))
   const state = (k: StepKey) => (done[k] ? 'done' : k === active ? 'active' : 'idle') as 'done' | 'active' | 'idle'
   const percent = Math.round((order.filter((k) => done[k]).length / order.length) * 100)
+  // Profile and master resume both answered (resume is undefined until its request settles).
+  const loaded = profile !== null && resume !== undefined
+  const changedPrefs = PREFERENCES.filter((q) => prefs[q.key]?.trim() && prefs[q.key] !== currentPreference(profile?.profile ?? null, q.field)).length
 
   async function importResume() {
     if (!plan || !userId) return
@@ -193,8 +196,15 @@ export default function SetupPage() {
     <div className="animate-fade-up">
       <PageHeader title="Get Ansly ready" description="About two minutes. Your resume does most of the work; skip anything and Ansly will ask when an application needs it." />
 
-      {error && <ErrorText>{error}</ErrorText>}
+      {error && <div className="mb-4"><ErrorText>{error}</ErrorText></div>}
 
+      {!loaded && !error ? (
+        <Card className="mb-6 space-y-3" aria-busy="true">
+          <div className="flex justify-between"><Skeleton className="h-5 w-24" /><Skeleton className="h-4 w-16" /></div>
+          <Skeleton className="h-2 w-full rounded-full" />
+          <Skeleton className="h-4 w-3/4" />
+        </Card>
+      ) : (
       <Card className="mb-6">
         <div className="flex items-center justify-between gap-4">
           <p className="font-medium">{percent === 100 ? 'All set' : `${percent}% ready`}</p>
@@ -212,8 +222,9 @@ export default function SetupPage() {
           ))}
         </ul>
       </Card>
+      )}
 
-      {!profile && !error ? (
+      {!loaded && !error ? (
         <div className="space-y-4" aria-busy="true">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-28" />)}</div>
       ) : profile && (
         <div className="stagger space-y-4">
@@ -229,8 +240,11 @@ export default function SetupPage() {
               </>
             )}
             {userId && (
-              <details className="mt-4">
-                <summary className="cursor-pointer text-body-sm font-medium text-fg">Have a JSON profile? Import it here</summary>
+              <details className="group mt-4">
+                <summary className="flex cursor-pointer list-none items-center gap-1.5 rounded-md text-body-sm font-medium text-fg transition-colors hover:text-accent [&::-webkit-details-marker]:hidden w-fit">
+                  <ChevronRight className="h-3.5 w-3.5 shrink-0 text-subtle transition-transform duration-200 group-open:rotate-90" aria-hidden />
+                  Have a JSON profile? Import it here
+                </summary>
                 <ProfileJsonImport userId={userId} onImported={() => { void load() }} />
               </details>
             )}
@@ -274,7 +288,7 @@ export default function SetupPage() {
                   <div className="flex flex-wrap items-center gap-1.5">
                     {q.choices?.map((c) => (
                       <Chip key={c} role="radio" aria-checked={prefs[q.key] === c} selected={prefs[q.key] === c}
-                        onClick={() => setPrefs((p) => ({ ...p, [q.key]: c }))}>{c}</Chip>
+                        onClick={() => setPrefs((p) => ({ ...p, [q.key]: p[q.key] === c ? '' : c }))}>{c}</Chip>
                     ))}
                     {q.placeholder && (
                       <Input aria-labelledby={`pref-${q.key}`} className="max-w-xs" placeholder={q.placeholder}
@@ -285,7 +299,14 @@ export default function SetupPage() {
                 </div>
               ))}
             </div>
-            <Button className="mt-4" loading={savingPrefs} onClick={() => void savePreferences()}>Save preferences</Button>
+            <div className="mt-4 flex flex-wrap items-center gap-3">
+              <Button loading={savingPrefs} disabled={changedPrefs === 0} onClick={() => void savePreferences()}>
+                Save preferences
+              </Button>
+              {changedPrefs === 0 && done.preferences && (
+                <span className="flex items-center gap-1.5 text-body-sm text-success"><Check className="h-3.5 w-3.5" aria-hidden />Saved</span>
+              )}
+            </div>
           </StepCard>
 
           <StepCard n={4} title="Connect the extension" state={state('extension')} icon={Puzzle} onSkip={() => skip('extension')}>

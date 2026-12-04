@@ -112,12 +112,13 @@ export default function ResumePage() {
           )
         }
       />
-      <ErrorText>{error}</ErrorText>
+      {error && <div className="mb-4"><ErrorText>{error}</ErrorText></div>}
 
       <Card>
         <CardHeader icon={FileText} title="Master resume" description="The resume every tailoring starts from." />
         <div className="mt-4">
           {!master && !error && <MasterSkeleton />}
+          {!master && error && <p className="text-body-sm text-subtle">Your master resume can’t be shown until Ansly is reachable.</p>}
           {master && !resume && (
             <EmptyState
               icon={Upload}
@@ -193,6 +194,7 @@ export default function ResumePage() {
       <h2 className="mt-8 text-title">Tailored resumes</h2>
       <div className="mt-3">
         {items === null && !error && <ListSkeleton />}
+        {items === null && error && <p className="text-body-sm text-subtle">Tailored resumes can’t be shown until Ansly is reachable.</p>}
         {items?.length === 0 && (
           <EmptyState
             icon={FileText}

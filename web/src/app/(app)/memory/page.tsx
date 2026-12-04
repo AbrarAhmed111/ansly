@@ -264,7 +264,7 @@ export default function MemoryPage() {
         memory. Edit or forget anything here.
       </Alert>
 
-      {error && <ErrorText>{error}</ErrorText>}
+      {error && <div className="mb-6"><ErrorText>{error}</ErrorText></div>}
 
       {!data && !error && (
         <div className="space-y-4" aria-busy="true" aria-label="Loading Application Memory">

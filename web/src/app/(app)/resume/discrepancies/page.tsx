@@ -202,7 +202,7 @@ export default function DiscrepanciesPage() {
         title="Profile and resume differences"
         description="Where your resume and your Ansly profile disagree. You pick what’s right; nothing is changed until you choose."
       />
-      <ErrorText>{error}</ErrorText>
+      {error && <div className="mb-4"><ErrorText>{error}</ErrorText></div>}
       {!data && !error && <SkeletonText lines={5} />}
       {data && items.length === 0 && (
         <EmptyState icon={CheckCircle2} title="No differences" description="Your resume and profile agree." />

@@ -1,10 +1,10 @@
 'use client'
 
-import { ArrowLeft, Sparkles } from 'lucide-react'
+import { ArrowLeft, CornerDownLeft, Sparkles } from 'lucide-react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { useState, type FormEvent } from 'react'
-import { Alert, Button, Card, CharCount, ErrorText, Field, Input, PageHeader, Textarea, buttonStyles } from '@/components/ui'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { Alert, Button, Card, CharCount, ErrorText, Field, Input, KeyHint, PageHeader, Textarea, buttonStyles } from '@/components/ui'
 import { ApiError, analyzeJob, startTailoring } from '@/lib/api'
 import { errorMessage } from '@/lib/format'
 
@@ -29,6 +29,16 @@ export function TailorForm({ prefill }: { prefill: TailorPrefill }) {
   const [error, setError] = useState<{ message: string; noMaster?: boolean } | null>(null)
 
   const short = description.trim().length < MIN_DESCRIPTION
+  const formRef = useRef<HTMLFormElement>(null)
+
+  // A pasted job description is easy to lose: ask before the tab closes or reloads with one in the form.
+  const hasDraft = description.trim().length > 0 && busy === null
+  useEffect(() => {
+    if (!hasDraft) return
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault()
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [hasDraft])
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault()
@@ -66,7 +76,7 @@ export function TailorForm({ prefill }: { prefill: TailorPrefill }) {
         description="Paste the job. Ansly matches its requirements against your real experience and builds a tailored copy of your master resume."
       />
       <Card>
-        <form onSubmit={onSubmit} className="grid gap-5 sm:grid-cols-2">
+        <form ref={formRef} onSubmit={onSubmit} className="grid gap-5 sm:grid-cols-2">
           <Field label="Job title" htmlFor="job-title" required>
             <Input id="job-title" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Senior Full Stack Engineer" required />
           </Field>
@@ -84,7 +94,7 @@ export function TailorForm({ prefill }: { prefill: TailorPrefill }) {
             htmlFor="job-description"
             required
             className="sm:col-span-2"
-            help={short && description ? `Paste the full description (at least ${MIN_DESCRIPTION} characters).` : undefined}
+            help={short && description ? `Paste the full description (at least ${MIN_DESCRIPTION} characters).` : !title.trim() && !short ? 'Add the job title above to tailor.' : undefined}
             hint={<CharCount count={description.length} />}
           >
             <Textarea
@@ -92,6 +102,12 @@ export function TailorForm({ prefill }: { prefill: TailorPrefill }) {
               rows={14}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                  e.preventDefault()
+                  formRef.current?.requestSubmit()
+                }
+              }}
               placeholder="Responsibilities, requirements, nice-to-haves…"
             />
           </Field>
@@ -114,8 +130,9 @@ export function TailorForm({ prefill }: { prefill: TailorPrefill }) {
               support are listed for you instead.
             </Alert>
           </div>
-          <div className="flex justify-end sm:col-span-2">
-            <Button type="submit" icon={Sparkles} loading={busy !== null} disabled={!title.trim() || short}>
+          <div className="flex items-center justify-between gap-3 sm:col-span-2">
+            <KeyHint keys={['Ctrl', <CornerDownLeft key="enter" className="h-3 w-3" />]}>to tailor</KeyHint>
+            <Button type="submit" className="ml-auto" icon={Sparkles} loading={busy !== null} disabled={!title.trim() || short}>
               {busy === 'analyzing' ? 'Analyzing job…' : busy === 'starting' ? 'Starting…' : 'Tailor resume'}
             </Button>
           </div>

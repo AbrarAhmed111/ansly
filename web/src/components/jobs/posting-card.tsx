@@ -114,7 +114,7 @@ export function PostingCard({
           />
         )}
         <div className="min-w-0 flex-1">
-          <button type="button" onClick={onOpen} className={clsx('text-left hover:underline', compact ? 'text-title' : 'text-h5')}>
+          <button type="button" onClick={onOpen} className={clsx('text-left hover:underline', compact ? 'text-title' : 'text-title')}>
             {posting.title}
           </button>
           <p className="mt-0.5 truncate text-body text-muted" title={posting.location ?? undefined}>

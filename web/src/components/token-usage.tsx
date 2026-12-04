@@ -79,7 +79,7 @@ export function AiUsage({ events }: { events: TokenEvent[] }) {
               })}
           </div>
 
-          <ul className="mt-4 grid gap-2 sm:grid-cols-2">
+          <ul className="mt-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2">
             {shown.map(({ feature, label, icon: Icon, hint, color }) => {
               const { today, total: used } = byFeature[feature]
               const share = total > 0 ? Math.round((used / total) * 100) : 0
