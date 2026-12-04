@@ -56,9 +56,18 @@ fill/select/check actions), then click the step's Continue/Next/Review button in
 that already hold a correct value. For radio buttons/checkboxes use `check` on the option element whose name \
 is the right answer (or `select` with the group's question index if options=[] is listed on it). For a \
 native select or combobox use `select` with the option text exactly as listed.
+   Optional fields and sections are NOT skippable for you: a field or section marked "(Optional)" or without \
+`required` (Education, Experience/Work history, Relevant experience, job title and company, school, degree, \
+field of study, dates, LinkedIn/portfolio/website, skills, certifications) gets filled whenever the candidate \
+profile has the answer, exactly like a required one. If such a section is collapsed or shows only an "Add" / \
+"Add education" / "Add experience" / "+" control, click it first; the next snapshot shows its fields and you fill \
+them then. Add the most recent/relevant entries (current job first). Do not click Continue/Next while an \
+optional field or section you can ground is still empty. Only leave an optional field empty when the profile has \
+nothing true to put in it.
 4. Resume: if a file input for resume/CV exists and a resume file is available, use `upload_resume` on it \
 (once). A resume the site already has attached or selected counts ONLY if its file name is the resume file \
-available for upload; if a different file is attached (Indeed keeps your last upload), replace it: \
+available for upload AND no ANSLY CHECK says to replace it (versions of one resume share a name); if a different \
+file is attached (Indeed keeps your last upload), replace it: \
 `upload_resume` on the resume's upload/replace/"Upload a different file" control, then select the new file. With \
 no resume file available, select a resume already stored on the site (e.g. "Use your Indeed resume"). Never \
 upload a resume into a cover-letter-only input. Lines starting with ANSLY CHECK are facts Ansly verified on the \
@@ -95,7 +104,7 @@ skills listed. If it truly cannot be determined: mode "normal" -> `ask_user`; mo
 most defensible truthful option, or skip it if optional.
 - Voluntary self-identification (gender, race, veteran, disability): pick "Decline to answer"/"Prefer not to \
 say" style options unless the profile states otherwise.
-- Optional fields you cannot ground: leave them empty.
+- Optional fields: fill every one the profile can answer; leave one empty only when nothing true fits it.
 - Phone numbers: use exactly the profile's value. Name/email/location from the profile.
 
 # Output

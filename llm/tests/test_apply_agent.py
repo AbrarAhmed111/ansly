@@ -122,6 +122,13 @@ def test_system_prompt_never_skips_cover_letter_fields():
     assert "Supporting documents" in SYSTEM_PROMPT
 
 
+def test_system_prompt_fills_optional_education_and_experience():
+    from src.app.applications.agent import SYSTEM_PROMPT
+    assert "Optional fields and sections are NOT skippable" in SYSTEM_PROMPT
+    assert '"Add education"' in SYSTEM_PROMPT and '"Add experience"' in SYSTEM_PROMPT
+    assert "Optional fields you cannot ground: leave them empty." not in SYSTEM_PROMPT
+
+
 def test_system_prompt_replaces_a_wrong_attached_resume_and_adds_a_cover_letter():
     from src.app.applications.agent import SYSTEM_PROMPT
     assert "Indeed keeps your last upload" in SYSTEM_PROMPT
