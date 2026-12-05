@@ -2,13 +2,19 @@ import type { JobOutreachResponse } from '@ansly/types'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fakeBrowser } from 'wxt/testing/fake-browser'
 import {
+  drainQueue,
+  enqueueOutreach,
+  holdsQueue,
   IDLE,
+  outreachQueueItem,
+  removeQueued,
   isStale,
   quickOutreachItem,
   resetQuickOutreach,
   runQuickOutreach,
   sendReviewed,
   STALE_MS,
+  type OutreachQueueApi,
   type QuickOutreachApi,
   type QuickOutreachState,
 } from '../outreach/quick'
@@ -36,8 +42,11 @@ function response(patch: Partial<JobOutreachResponse> = {}): JobOutreachResponse
   }
 }
 
-function api(overrides: Partial<QuickOutreachApi> = {}): QuickOutreachApi {
+function api(overrides: Partial<QuickOutreachApi & OutreachQueueApi> = {}): QuickOutreachApi & OutreachQueueApi {
+  let ids = 0
   return {
+    loadQueue: () => outreachQueueItem.getValue(),
+    saveQueue: (queue) => outreachQueueItem.setValue(queue),
     analyze: vi.fn(async () => ({ ok: true as const, data: response({ status: 'analyzed', body: '' }) })),
     compose: vi.fn(async () => ({ ok: true as const, data: response() })),
     send: vi.fn(async () => ({ ok: true as const, data: response({ status: 'sent', sent_at: '2026-12-05' }) })),
@@ -45,7 +54,7 @@ function api(overrides: Partial<QuickOutreachApi> = {}): QuickOutreachApi {
     save: (state) => quickOutreachItem.setValue(state),
     load: () => quickOutreachItem.getValue(),
     notify: vi.fn(async () => undefined),
-    newId: () => 'req-1',
+    newId: () => `req-${++ids}`,
     ...overrides,
   }
 }
@@ -163,5 +172,87 @@ describe('resetQuickOutreach', () => {
     await runQuickOutreach(deps, { jobText: AD, notes: '', mode: 'send' })
     await resetQuickOutreach(deps)
     expect(deps.remove).not.toHaveBeenCalled()
+  })
+})
+
+describe('outreach queue', () => {
+  beforeEach(() => fakeBrowser.reset())
+
+  const OTHER = 'Data engineer at Foo. Email jobs@foo.io with your CV and a short note about pipelines.'
+  const working = (jobText = AD): QuickOutreachState => ({ phase: 'working', step: 1, mode: 'send', jobText, notes: '', updatedAt: Date.now() })
+
+  it('starts at once when nothing is in progress', async () => {
+    const deps = api()
+    const result = await enqueueOutreach(deps, { jobText: AD, notes: '', mode: 'send' })
+    expect(result).toEqual({ ok: true, queued: false })
+    expect((await quickOutreachItem.getValue()).phase).toBe('sent')
+  })
+
+  it('queues behind the email in progress, once per job', async () => {
+    await quickOutreachItem.setValue(working())
+    const deps = api()
+    expect(await enqueueOutreach(deps, { jobText: OTHER, notes: '', mode: 'review' })).toEqual({ ok: true, queued: true, position: 1 })
+    expect(await enqueueOutreach(deps, { jobText: ` ${OTHER}
+`, notes: '', mode: 'review' })).toEqual({ ok: true, queued: true, position: 1 })
+    expect((await enqueueOutreach(deps, { jobText: AD, notes: '', mode: 'send' })).ok).toBe(false)
+    expect(deps.analyze).not.toHaveBeenCalled()
+    expect(await outreachQueueItem.getValue()).toHaveLength(1)
+  })
+
+  it('a review waiting for the user holds the queue; sending it starts the next job', async () => {
+    const deps = api()
+    await runQuickOutreach(deps, { jobText: AD, notes: '', mode: 'review' })
+    await enqueueOutreach(deps, { jobText: OTHER, notes: '', mode: 'send' })
+    expect(holdsQueue(await quickOutreachItem.getValue())).toBe(true)
+    await drainQueue(deps)
+    expect(await outreachQueueItem.getValue()).toHaveLength(1)
+
+    await sendReviewed(deps, { edits: { recipient: 'jobs@acme.com', cc: '', subject: 'React', body: 'Hi', resumeId: 'r1' }, confirmDuplicate: false })
+    await drainQueue(deps)
+    expect(await outreachQueueItem.getValue()).toHaveLength(0)
+    expect(deps.analyze).toHaveBeenLastCalledWith(expect.objectContaining({ job_text: OTHER }))
+  })
+
+  it('works through the whole queue when each email sends', async () => {
+    const deps = api()
+    await outreachQueueItem.setValue([
+      { id: 'a', jobText: AD, notes: '', mode: 'send', addedAt: 1 },
+      { id: 'b', jobText: OTHER, notes: '', mode: 'send', addedAt: 2 },
+    ])
+    await drainQueue(deps)
+    expect(deps.analyze).toHaveBeenCalledTimes(2)
+    expect(await outreachQueueItem.getValue()).toEqual([])
+  })
+
+  it('a failed run holds the queue until the user retries or skips', async () => {
+    const deps = api({ compose: vi.fn(async () => ({ ok: false as const, error: { code: 'server' as const, message: 'Busy' } })) })
+    await outreachQueueItem.setValue([
+      { id: 'a', jobText: AD, notes: '', mode: 'send', addedAt: 1 },
+      { id: 'b', jobText: OTHER, notes: '', mode: 'send', addedAt: 2 },
+    ])
+    await drainQueue(deps)
+    expect((await quickOutreachItem.getValue()).phase).toBe('error')
+    expect((await outreachQueueItem.getValue()).map((item) => item.id)).toEqual(['b'])
+  })
+
+  it('presses at the same moment: the first starts, the others queue in order', async () => {
+    const deps = api()
+    const THIRD = 'Backend engineer (Go) at Lumen Pay. Remote. Apply by email to talent@lumenpay.io with your CV.'
+    const first = enqueueOutreach(deps, { jobText: AD, notes: '', mode: 'review' })
+    const [second, third] = await Promise.all([
+      enqueueOutreach(deps, { jobText: OTHER, notes: '', mode: 'review' }),
+      enqueueOutreach(deps, { jobText: THIRD, notes: '', mode: 'review' }),
+    ])
+    expect(second).toEqual({ ok: true, queued: true, position: 1 })
+    expect(third).toEqual({ ok: true, queued: true, position: 2 })
+    expect(await first).toEqual({ ok: true, queued: false })
+    expect(deps.analyze).toHaveBeenCalledOnce()
+    expect((await outreachQueueItem.getValue()).map((item) => item.jobText)).toEqual([OTHER, THIRD])
+  })
+
+  it('removes a queued job', async () => {
+    await outreachQueueItem.setValue([{ id: 'a', jobText: AD, notes: '', mode: 'send', addedAt: 1 }])
+    await removeQueued(api(), 'a')
+    expect(await outreachQueueItem.getValue()).toEqual([])
   })
 })

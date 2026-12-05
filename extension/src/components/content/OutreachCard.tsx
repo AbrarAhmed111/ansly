@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Brand, Icon, LogoMark } from '@/components/brand'
 import { Outreach, type OutreachRequest, type PageTextSource } from '@/components/outreach/Outreach'
 import type { ExtractResult } from '@/lib/job/detect'
-import { quickOutreachItem, type QuickOutreachState } from '@/lib/outreach/quick'
+import { outreachQueueItem, quickOutreachItem, type QuickOutreachState } from '@/lib/outreach/quick'
 
 /** An address in the posting: the job can be applied to by email. */
 export const EMAIL_IN_TEXT = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i
@@ -26,15 +26,17 @@ function jobAdText(extract: (() => ExtractResult) | null): string {
  * Job Outreach at the bottom right of the page, next to Apply with Ansly and Tailor resume. A pill on job posts
  * that list an email address; the popup's Job Outreach button opens the card directly.
  */
-export function OutreachCard({ open, showPill, bottom, extract, request, onOpen, onMinimize, onDismiss }: {
+export function OutreachCard({ open, showPill, emailJob = false, bottom, extract, requests, onOpen, onMinimize, onDismiss }: {
   open: boolean
   showPill: boolean
+  /** The job post on this page lists an email address: the pill invites emailing the employer. */
+  emailJob?: boolean
   /** Pill position: above the other Ansly pills already in the corner. */
   bottom: number
   /** Reads the detected job posting, if there is one. */
   extract: (() => ExtractResult) | null
   /** Selected text to write from right away (Ctrl+Shift+E / right-click). */
-  request?: OutreachRequest | null
+  requests?: OutreachRequest[]
   onOpen: () => void
   onMinimize: () => void
   onDismiss: () => void
@@ -60,24 +62,36 @@ export function OutreachCard({ open, showPill, bottom, extract, request, onOpen,
   const initialJobText = useMemo(() => (open && extract ? jobAdText(extract) : ''), [open, extract])
   // The pill shows where a run stands while the card is minimized.
   const [run, setRun] = useState<QuickOutreachState | null>(null)
+  const [queued, setQueued] = useState(0)
   useEffect(() => {
     void quickOutreachItem.getValue().then(setRun)
-    return quickOutreachItem.watch(setRun)
+    void outreachQueueItem.getValue().then((q) => setQueued(q.length))
+    const stopRun = quickOutreachItem.watch(setRun)
+    const stopQueue = outreachQueueItem.watch((q) => setQueued(q?.length ?? 0))
+    return () => {
+      stopRun()
+      stopQueue()
+    }
   }, [])
 
   if (!open) {
     const working = run?.phase === 'working'
     const review = run?.phase === 'review'
     if (!showPill && !working && !review) return null
-    const label = working ? 'Writing email…' : review ? (run.sending ? 'Sending…' : 'Review email') : 'Email employer'
+    const label = working
+      ? 'Writing email…'
+      : review
+        ? (run.sending ? 'Sending…' : 'Review email')
+        : emailJob ? 'Email employer' : 'Job Outreach'
     return (
       <div className="outreach-pill-wrap" style={{ bottom }}>
         <button className={`pill outreach-pill${review ? ' needs-you' : ''}`} onClick={onOpen} aria-label={`Job Outreach: ${label}`}>
           {working || (review && run.sending) ? <span className="spinner tiny" aria-hidden="true" /> : <LogoMark size={16} />}
           <span className="pill-brand">{label}</span>
+          {queued > 0 && <span className="pill-queue" title={`${queued} more in the queue`}>+{queued}</span>}
           {review && !run.sending && <span className="pill-badge" aria-hidden="true" />}
         </button>
-        <button className="pill-dismiss" onClick={onDismiss} aria-label="Hide for this job" title="Hide for this job">
+        <button className="pill-dismiss" onClick={onDismiss} aria-label="Hide on this page" title="Hide on this page">
           <Icon name="x" size={12} />
         </button>
       </div>
@@ -109,7 +123,7 @@ export function OutreachCard({ open, showPill, bottom, extract, request, onOpen,
         </button>
       </div>
       <div className="body">
-        <Outreach source={source} surface="page" initialJobText={initialJobText} request={request} />
+        <Outreach source={source} surface="page" initialJobText={initialJobText} requests={requests} />
       </div>
     </div>
   )

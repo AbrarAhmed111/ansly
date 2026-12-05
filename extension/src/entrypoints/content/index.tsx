@@ -1,5 +1,5 @@
 import { createRoot } from 'react-dom/client'
-import { App } from '@/components/content/App'
+import { App, type OutreachInbox } from '@/components/content/App'
 import { CONTENT_CSS } from '@/components/content/styles'
 import { peekJob } from '@/lib/job/detect'
 import { isLinkedInPostSearchUrl } from '@/lib/leads/linkedin-posts'
@@ -24,12 +24,31 @@ export default defineContentScript({
     w[LOADED] = true
     ctx.onInvalidated(() => delete w[LOADED])
 
-    // The popup's Job Outreach button can open the card on any page, before anything else would show UI here.
-    let openOutreach: { text?: string } | null = null
+    // The popup's Job Outreach button and Ctrl+Shift+E can open the card on any page, before anything else would
+    // show UI here. This listener stays for the page's life: requests that arrive before the App mounts wait in
+    // `pending` (in order, none dropped), later ones go straight to the App.
+    const pending: (string | undefined)[] = []
+    let deliver: ((text?: string) => void) | null = null
+    const outreachInbox: OutreachInbox = {
+      connect(fn) {
+        deliver = fn
+        for (const text of pending.splice(0)) fn(text)
+        return () => {
+          deliver = null
+        }
+      },
+    }
     let wake: (() => void) | null = null
+    // With Job Outreach on, its pill shows on every page Ansly runs on (top frame), form or not.
+    const outreachEverywhere = (s: Settings) => window.top === window && s.enabled && s.quickOutreach
     const earlyListener = (message: TabMessage) => {
+      if (message?.type === 'settingsChanged' && outreachEverywhere(message.settings)) {
+        wake?.()
+        return undefined
+      }
       if (message?.type !== 'openOutreach' || window.top !== window) return undefined
-      openOutreach = { text: message.text }
+      if (deliver) deliver(message.text)
+      else pending.push(message.text)
       wake?.()
       return Promise.resolve({ ok: true })
     }
@@ -40,7 +59,9 @@ export default defineContentScript({
     const hasFields = () => Boolean(document.querySelector('textarea, input, [contenteditable]'))
     const hasJob = () => Boolean(peekJob(document))
     const hasPostSearch = () => isLinkedInPostSearchUrl(window.location.href)
-    if (!hasFields() && !hasJob() && !hasPostSearch() && openOutreach === null) {
+    const early = await send('getSettings', null)
+    const always = early.ok && outreachEverywhere(early.data)
+    if (!always && !hasFields() && !hasJob() && !hasPostSearch() && pending.length === 0) {
       // ...unless they arrive later (single-page apps). The job check is throttled: it reads more of the page.
       await new Promise<void>((resolve) => {
         wake = () => {
@@ -83,10 +104,9 @@ export default defineContentScript({
 
     const settings = await send('getSettings', null)
     if (!settings.ok) throw new Error(`Could not load Ansly settings: ${settings.error.message}`)
-    // From here the App answers "openOutreach" itself.
-    browser.runtime.onMessage.removeListener(earlyListener)
+    wake = null
     const root = createRoot(mount)
-    root.render(<App host={host} initialSettings={settings.data} subscribe={subscribe} openOutreach={openOutreach} />)
+    root.render(<App host={host} initialSettings={settings.data} subscribe={subscribe} outreachInbox={outreachInbox} />)
 
     ctx.onInvalidated(() => {
       root.unmount()

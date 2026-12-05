@@ -214,12 +214,17 @@ const KIND_LABELS: Record<string, string> = {
   number: 'number', ignored: 'ignored',
 }
 
-export function App({ host, initialSettings, subscribe, openOutreach = null }: {
+/** "openOutreach" messages (popup button, Ctrl+Shift+E, right-click), in order; `text` is the selected job post. */
+export interface OutreachInbox {
+  connect: (onRequest: (text?: string) => void) => () => void
+}
+
+export function App({ host, initialSettings, subscribe, outreachInbox }: {
   host: HTMLElement
   initialSettings: Settings
   subscribe: (onChange: (s: Settings) => void) => () => void
-  /** The popup / Ctrl+Shift+E injected Ansly here: open the outreach card at once (with the selected text). */
-  openOutreach?: { text?: string } | null
+  /** Opens the outreach card (with the selected text, which starts an email or queues behind the one in progress). */
+  outreachInbox?: OutreachInbox
 }) {
   const [settings, setSettings] = useState(initialSettings)
   const [all, setAll] = useState<TrackedField[]>([])
@@ -249,14 +254,20 @@ export function App({ host, initialSettings, subscribe, openOutreach = null }: {
   const [applyRequested, setApplyRequested] = useState(0)
   const [applyFormDismissed, setApplyFormDismissed] = useState(false)
   // Job Outreach card (bottom right): opened from the popup, or from the pill on job posts that list an email.
-  const [outreachOpen, setOutreachOpen] = useState(Boolean(openOutreach) && window.top === window)
-  const [outreachUsed, setOutreachUsed] = useState(Boolean(openOutreach) && window.top === window)
+  const [outreachOpen, setOutreachOpen] = useState(false)
   // Selected text to start writing from (Ctrl+Shift+E / right-click); a new nonce starts a new email.
-  const [outreachRequest, setOutreachRequest] = useState<OutreachRequest | null>(
-    openOutreach?.text
-      ? { text: openOutreach.text, nonce: Date.now(), mode: initialSettings.outreachShortcutMode ?? 'review' }
-      : null,
-  )
+  const [outreachRequests, setOutreachRequests] = useState<OutreachRequest[]>([])
+  useEffect(() => {
+    if (!outreachInbox || window.top !== window) return
+    return outreachInbox.connect((text) => {
+      // Appended, not replaced: quick presses must all reach the card (the extra ones queue).
+      if (text) {
+        const mode = settingsRef.current.outreachShortcutMode ?? 'review'
+        setOutreachRequests((list) => [...list.slice(-20), { text, nonce: (list.at(-1)?.nonce ?? 0) + 1, mode }])
+      }
+      setOutreachOpen(true)
+    })
+  }, [outreachInbox])
   const [outreachDismissed, setOutreachDismissed] = useState<Set<string>>(new Set())
   const [emailJobs, setEmailJobs] = useState<Record<string, boolean>>({})
   const trackedJobs = useRef(new Set<string>())
@@ -434,14 +445,6 @@ export function App({ host, initialSettings, subscribe, openOutreach = null }: {
         pagePosts.scan(document, window.location.href)
         return { ok: true, data: pagePosts.preview() }
       }
-      if ((message as TabMessage)?.type === 'openOutreach') {
-        if (window.top !== window) return
-        const text = (message as Extract<TabMessage, { type: 'openOutreach' }>).text
-        if (text) setOutreachRequest({ text, nonce: Date.now(), mode: settingsRef.current.outreachShortcutMode ?? 'review' })
-        setOutreachOpen(true)
-        setOutreachUsed(true)
-        return { ok: true }
-      }
       if ((message as TabMessage)?.type === 'startApplyAgent') {
         if (window.top !== window) return
         setApplyRequested((n) => n + 1)
@@ -501,11 +504,9 @@ export function App({ host, initialSettings, subscribe, openOutreach = null }: {
       jobPage.key in autoOpen,
   )
   const outreachJobKey = jobPage?.key ?? `page:${window.location.origin}${window.location.pathname}`
-  const outreachPill =
-    window.top === window &&
-    settings.quickOutreach &&
-    !outreachDismissed.has(outreachJobKey) &&
-    (outreachUsed || Boolean(jobPage && emailJobs[jobPage.key]))
+  // With Job Outreach on, its pill sits in the corner of every page Ansly runs on (closing it hides it for this page).
+  const outreachPill = window.top === window && settings.quickOutreach && !outreachDismissed.has(outreachJobKey)
+  const emailJob = Boolean(jobPage && emailJobs[jobPage.key])
   // The highest Ansly pill already in the corner (fill-all 20px; Apply/Tailor 20px, or 64/108px above fill-all).
   const stacked = detected.length > 0
   const topPill = showTailor ? (stacked ? 108 : 20) : showApply ? (stacked ? 64 : 20) : stacked ? 20 : null
@@ -514,12 +515,12 @@ export function App({ host, initialSettings, subscribe, openOutreach = null }: {
       <OutreachCard
         open={outreachOpen}
         showPill={outreachPill}
+        emailJob={emailJob}
         bottom={topPill === null ? 20 : topPill + 44}
         extract={jobPage ? () => extractJob(document) : null}
-        request={outreachRequest}
+        requests={outreachRequests}
         onOpen={() => {
           setOutreachOpen(true)
-          setOutreachUsed(true)
         }}
         onMinimize={() => setOutreachOpen(false)}
         onDismiss={() => {

@@ -114,10 +114,26 @@ function sentMessage(result: JobOutreachResponse): string {
   return `${role ? `${role}: ` : ''}sent to ${result.recipient_email ?? 'the employer'}.`
 }
 
-/** Analyze → compose → (send when it is safe to send without review). */
+let gate: Promise<unknown> = Promise.resolve()
+
+/**
+ * Runs `task` after every task queued before it. Deciding to start, queue or drain reads and then writes
+ * storage; two shortcut presses in a row must not both see "nothing in progress" or overwrite each other's queue.
+ */
+function serial<T>(task: () => Promise<T>): Promise<T> {
+  const run = gate.then(task, task)
+  gate = run.catch(() => undefined)
+  return run
+}
+
+/**
+ * Analyze → compose → (send when it is safe to send without review).
+ * `claimed`: the caller already saved the working state for this job (inside `serial`).
+ */
 export async function runQuickOutreach(
   api: QuickOutreachApi,
   input: { jobText: string; notes: string; mode: QuickOutreachMode },
+  claimed = false,
 ): Promise<{ ok: true; state: QuickOutreachState } | { ok: false; message: string }> {
   const now = api.now ?? Date.now
   const jobText = input.jobText.trim()
@@ -125,11 +141,18 @@ export async function runQuickOutreach(
   const invalid = validateJobText(jobText)
   if (invalid) return failed(invalid)
 
-  const current = await api.load()
-  if (current.phase === 'working' && !isStale(current, now())) return failed('Ansly is already writing an email.')
-
   const step = async (n: number) =>
     api.save({ phase: 'working', step: n, mode: input.mode, jobText, notes, updatedAt: now() })
+
+  if (!claimed) {
+    const busy = await serial(async () => {
+      const current = await api.load()
+      if (current.phase === 'working' && !isStale(current, now())) return true
+      await step(0)
+      return false
+    })
+    if (busy) return failed('Ansly is already writing an email.')
+  }
   const fail = async (message: string) => {
     const state: QuickOutreachState = { phase: 'error', jobText, notes, mode: input.mode, message, updatedAt: now() }
     await api.save(state)
@@ -140,7 +163,6 @@ export async function runQuickOutreach(
     return { ok: true as const, state }
   }
 
-  await step(0)
   const analysis = await api.analyze({ id: api.newId?.() ?? crypto.randomUUID(), job_text: jobText })
   if (!analysis.ok) return fail(analysis.error.message)
   if (analysis.data.status !== 'analyzed' && !analysis.data.body) {
@@ -219,4 +241,105 @@ export async function resetQuickOutreach(api: QuickOutreachApi): Promise<void> {
     await api.remove(current.result.id)
   }
   await api.save(IDLE)
+}
+
+/** A job post waiting its turn: pressing the shortcut while an email is in progress queues the next one. */
+export interface QueuedOutreach {
+  id: string
+  jobText: string
+  notes: string
+  mode: QuickOutreachMode
+  addedAt: number
+}
+
+export const MAX_QUEUE = 10
+
+export const outreachQueueItem = storage.defineItem<QueuedOutreach[]>('local:quickOutreachQueue', { fallback: [] })
+
+export interface OutreachQueueApi {
+  loadQueue: () => Promise<QueuedOutreach[]>
+  saveQueue: (queue: QueuedOutreach[]) => Promise<void>
+}
+
+/**
+ * An email is in progress: being written or sent, or waiting for the user to review it. The queue waits for it.
+ * A failed run also holds the queue, so the user sees the error before the next job replaces it.
+ */
+export function holdsQueue(state: QuickOutreachState, now = Date.now()): boolean {
+  if (isStale(state, now)) return false
+  return state.phase === 'working' || state.phase === 'review' || state.phase === 'error'
+}
+
+const sameAd = (a: string, b: string) => a.replace(/\s+/g, ' ').trim() === b.replace(/\s+/g, ' ').trim()
+
+/**
+ * Starts writing from `input` now, or queues it behind the email in progress.
+ * When it starts, it also works through the queue (see `drainQueue`) before returning.
+ */
+export async function enqueueOutreach(
+  api: QuickOutreachApi & OutreachQueueApi,
+  input: { jobText: string; notes: string; mode: QuickOutreachMode },
+): Promise<{ ok: true; queued: false } | { ok: true; queued: true; position: number } | { ok: false; message: string }> {
+  const now = api.now ?? Date.now
+  const jobText = input.jobText.trim()
+  const invalid = validateJobText(jobText)
+  if (invalid) return failed(invalid)
+  const notes = input.notes.trim().slice(0, MAX_NOTES)
+  const decision = await serial(async () => {
+    const current = await api.load()
+    if (!holdsQueue(current, now())) {
+      // Claim the run now, so a press right after this one queues behind it.
+      await api.save({ phase: 'working', step: 0, mode: input.mode, jobText, notes, updatedAt: now() })
+      return null
+    }
+    const queue = await api.loadQueue()
+    const inProgress = 'jobText' in current && sameAd(current.jobText, jobText)
+    const existing = queue.findIndex((item) => sameAd(item.jobText, jobText))
+    if (inProgress) return failed('Ansly is already working on this job.')
+    if (existing >= 0) return { ok: true as const, queued: true as const, position: existing + 1 }
+    if (queue.length >= MAX_QUEUE) return failed(`The queue is full (${MAX_QUEUE} jobs). Wait for one to finish.`)
+    const item: QueuedOutreach = {
+      id: api.newId?.() ?? crypto.randomUUID(),
+      jobText: jobText.slice(0, MAX_JOB_TEXT),
+      notes,
+      mode: input.mode,
+      addedAt: now(),
+    }
+    await api.saveQueue([...queue, item])
+    return { ok: true as const, queued: true as const, position: queue.length + 1 }
+  })
+  if (decision) return decision
+  const run = await runQuickOutreach(api, { ...input, jobText }, true)
+  if (!run.ok) return run
+  await drainQueue(api)
+  return { ok: true, queued: false }
+}
+
+let draining = false
+
+/** Writes the queued jobs one after another, while nothing holds the queue (an email sent, discarded or done). */
+export async function drainQueue(api: QuickOutreachApi & OutreachQueueApi): Promise<void> {
+  if (draining) return
+  draining = true
+  try {
+    const now = api.now ?? Date.now
+    for (;;) {
+      const next = await serial(async () => {
+        if (holdsQueue(await api.load(), now())) return null
+        const [first, ...rest] = await api.loadQueue()
+        if (!first) return null
+        await api.saveQueue(rest)
+        await api.save({ phase: 'working', step: 0, mode: first.mode, jobText: first.jobText, notes: first.notes, updatedAt: now() })
+        return first
+      })
+      if (!next) return
+      await runQuickOutreach(api, next, true)
+    }
+  } finally {
+    draining = false
+  }
+}
+
+export async function removeQueued(api: OutreachQueueApi, id: string): Promise<void> {
+  await serial(async () => api.saveQueue((await api.loadQueue()).filter((item) => item.id !== id)))
 }

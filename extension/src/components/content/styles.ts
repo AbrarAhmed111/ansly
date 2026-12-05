@@ -334,6 +334,7 @@ label.inline { display: inline-flex; align-items: center; gap: 6px; font-size: 1
 .outreach-pill { gap: 8px; }
 .outreach-pill .spinner { width: 14px; height: 14px; }
 .outreach-pill.needs-you { border-color: rgb(var(--a-warning) / .5); }
+.pill-queue { font-size: 11px; font-weight: 650; padding: 0 6px; border-radius: 999px; color: rgb(var(--a-accent-fg)); background: rgb(var(--a-accent)); font-variant-numeric: tabular-nums; }
 .pill-badge { width: 7px; height: 7px; border-radius: 999px; background: rgb(var(--a-warning)); box-shadow: 0 0 0 3px rgb(var(--a-warning) / .2); }
 /* Keep Send in reach while the email scrolls. */
 .outreach-card .ox > .actions:last-child, .outreach-card .ox-review > .actions:last-child {

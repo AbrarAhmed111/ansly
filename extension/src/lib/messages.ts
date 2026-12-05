@@ -140,6 +140,12 @@ export interface RequestMap {
   quickOutreachStart: { payload: { jobText: string; notes: string; mode: QuickOutreachMode }; response: QuickOutreachState }
   quickOutreachSend: { payload: { edits: QuickOutreachEdits; confirmDuplicate: boolean }; response: QuickOutreachState }
   quickOutreachReset: { payload: null; response: null }
+  /** Selected job post (shortcut): starts now, or waits behind the email in progress. */
+  quickOutreachEnqueue: {
+    payload: { jobText: string; notes: string; mode: QuickOutreachMode }
+    response: { queued: false } | { queued: true; position: number }
+  }
+  quickOutreachDequeue: { payload: { id: string }; response: null }
 }
 
 export type RequestType = keyof RequestMap

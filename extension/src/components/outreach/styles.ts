@@ -194,6 +194,31 @@ export const OUTREACH_CSS = `
 .ox .ox-secondary { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 18px; margin-bottom: -4px; }
 .ox .ox-why { font-size: 12px; color: rgb(var(--a-warning)); text-align: right; min-width: 0; }
 
+/* Queue */
+.ox .ox-queue { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: 10px; border: 1px dashed rgb(var(--a-border-strong)); background: rgb(var(--a-surface-muted)); }
+.ox .ox-queue-head { display: flex; align-items: center; gap: 6px; font-size: 12.5px; }
+.ox .ox-queue-head .spacer { flex: 1; }
+.ox .ox-queue-count {
+  display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px;
+  font-size: 11px; font-weight: 600; color: rgb(var(--a-accent-fg)); background: rgb(var(--a-accent));
+}
+.ox .ox-queue-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.ox .ox-queue-list li { display: flex; align-items: center; gap: 8px; min-height: 26px; font-size: 12.5px; }
+.ox .ox-queue-n { flex-shrink: 0; width: 16px; font-size: 11px; color: rgb(var(--a-subtle)); text-align: center; }
+.ox .ox-queue-list .truncate { flex: 1; }
+.ox .ox-queue-tag { flex-shrink: 0; font-size: 10.5px; font-weight: 600; padding: 0 6px; border-radius: 999px; color: rgb(var(--a-accent)); background: rgb(var(--a-accent-soft)); }
+.ox .ox-queue-remove {
+  display: inline-grid; place-items: center; flex-shrink: 0; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 6px;
+  background: transparent; color: rgb(var(--a-subtle)); cursor: pointer;
+}
+.ox .ox-queue-remove:hover { background: rgb(var(--a-danger-soft)); color: rgb(var(--a-danger)); }
+.ox .ox-queue-remove:focus-visible { outline: none; box-shadow: 0 0 0 3px rgb(var(--a-accent) / 0.25); }
+
+.ox .ox-queue-list li { animation: ox-in 0.35s ease; }
+.ox .ox-flash { animation: ox-in 0.3s ease; }
+@keyframes ox-in { from { opacity: 0; transform: translateY(-4px); background: rgb(var(--a-accent) / 0.12); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .ox .ox-queue-list li, .ox .ox-flash { animation: none; } }
+
 /* Sent */
 .ox .ox-sent { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px 0 2px; text-align: center; }
 .ox .ox-sent strong { font-size: 15px; letter-spacing: -0.01em; }

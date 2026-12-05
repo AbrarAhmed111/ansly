@@ -4,7 +4,10 @@ import { storage } from 'wxt/utils/storage'
 import { Icon, IconTile } from '@/components/brand'
 import { send } from '@/lib/messages'
 import {
+  holdsQueue,
   isStale,
+  outreachQueueItem,
+  type QueuedOutreach,
   MAX_JOB_TEXT,
   MAX_NOTES,
   MIN_JOB_TEXT,
@@ -114,14 +117,14 @@ export interface OutreachRequest {
  * Job Outreach: paste a job ad, Ansly writes the email and sends it. Shared by the toolbar popup and the
  * in-page card (bottom right); the run itself lives in the background, so both show the same state.
  */
-export function Outreach({ source, surface = 'popup', initialJobText, request }: {
+export function Outreach({ source, surface = 'popup', initialJobText, requests = [] }: {
   source: PageTextSource
   /** The popup draws its own card; the page card supplies the frame (header bar, close, minimize). */
   surface?: OutreachSurface
   /** Fills an empty job ad box once (the job on the current page). */
   initialJobText?: string
-  /** Text the user selected and sent with Ctrl+Shift+E: write the email from it now. */
-  request?: OutreachRequest | null
+  /** Text the user selected and sent with Ctrl+Shift+E, oldest first: write from each (the extra ones queue). */
+  requests?: OutreachRequest[]
 }) {
   const [state, setState] = useState<QuickOutreachState | null>(null)
   const [draft, setDraft] = useState<{ jobText: string; notes: string } | null>(null)
@@ -130,7 +133,13 @@ export function Outreach({ source, surface = 'popup', initialJobText, request }:
   const [hint, setHint] = useState<string | null>(null)
   const [now, setNow] = useState(Date.now())
   const [notice, setNotice] = useState<string | null>(null)
-  const handled = useRef<number | null>(null)
+  const handled = useRef(0)
+  // Banners are news, not state: they fade after a few seconds.
+  useEffect(() => {
+    if (!notice) return
+    const timer = window.setTimeout(() => setNotice(null), 6000)
+    return () => window.clearTimeout(timer)
+  }, [notice])
 
   useEffect(() => {
     void quickOutreachItem.getValue().then(setState)
@@ -147,24 +156,49 @@ export function Outreach({ source, surface = 'popup', initialJobText, request }:
     }
   }, [])
 
-  // A selection sent with the shortcut: start writing at once, unless an email is already in progress.
+  // With a queue, a sent email is replaced at once by the next job: say what was sent.
+  const lastSent = useRef<string | null>(null)
   useEffect(() => {
-    if (!request || !state || !draft || handled.current === request.nonce) return
-    handled.current = request.nonce
-    const text = request.text.slice(0, MAX_JOB_TEXT)
+    if (state?.phase === 'sent') lastSent.current = state.result.recipient_email ?? 'the employer'
+    else if (state?.phase === 'working' && lastSent.current) {
+      setNotice(`Sent to ${lastSent.current}. Now writing the next job in your queue.`)
+      lastSent.current = null
+    } else if (state?.phase === 'idle') lastSent.current = null
+  }, [state])
+
+  // Selections sent with the shortcut: write the first at once; the rest (or all, when busy) wait in the queue.
+  useEffect(() => {
+    const pending = requests.filter((r) => r.nonce > handled.current)
+    if (!pending.length || !state || !draft) return
+    handled.current = pending[pending.length - 1]!.nonce
     setNotice(null)
-    if (state.phase === 'working' && !isStale(state)) {
-      setNotice('Ansly is still writing your last email. Your selection will be here when it’s done.')
-      updateDraft({ jobText: text })
-      return
+    setError(null)
+    let busy = holdsQueue(state)
+    for (const request of pending) {
+      const text = request.text.slice(0, MAX_JOB_TEXT)
+      const queued = busy
+      if (!queued) {
+        lastSent.current = null
+        const invalid = validateJobText(text)
+        updateDraft({ jobText: text })
+        if (invalid) {
+          setError(invalid)
+          continue
+        }
+        // Show progress at once; the background confirms it through storage.
+        setState({ phase: 'working', step: 0, mode: request.mode, jobText: text.trim(), notes: draft.notes, updatedAt: Date.now() })
+        busy = true
+      }
+      // Queued: the job waits in "Up next" and starts by itself when the email in progress is done.
+      void send('quickOutreachEnqueue', { jobText: text, notes: queued ? '' : draft.notes, mode: request.mode }).then(async (result) => {
+        if (result.ok) return
+        if (queued) setNotice(result.error.message)
+        else {
+          setError(result.error.message)
+          setState(await quickOutreachItem.getValue())
+        }
+      })
     }
-    if (state.phase === 'review' && !isStale(state)) {
-      setNotice('Send or discard this email first. Your selection is saved for the next one.')
-      updateDraft({ jobText: text })
-      return
-    }
-    updateDraft({ jobText: text })
-    void start(request.mode, text, draft.notes)
   })
 
   if (!state || !draft) {
@@ -182,6 +216,7 @@ export function Outreach({ source, surface = 'popup', initialJobText, request }:
     if (invalid) return setError(invalid)
     setError(null)
     setNotice(null)
+    lastSent.current = null
     // Show progress at once; the background confirms it through storage.
     setState({ phase: 'working', step: 0, mode, jobText, notes, updatedAt: Date.now() })
     const result = await send('quickOutreachStart', { jobText, notes, mode })
@@ -226,7 +261,7 @@ export function Outreach({ source, surface = 'popup', initialJobText, request }:
       )}
 
       {notice && (
-        <div className="ox-banner t-info" role="status">
+        <div className="ox-banner t-info ox-flash" role="status">
           <Icon name="info" size={16} />
           <div><span>{notice}</span></div>
         </div>
@@ -269,6 +304,8 @@ export function Outreach({ source, surface = 'popup', initialJobText, request }:
       {state.phase === 'sent' && !stale && (
         <Sent result={state.result} sentAt={state.updatedAt} onNext={() => void reset(false)} />
       )}
+
+      <UpNext state={state} surface={surface} onSkip={() => void reset(false)} />
     </section>
   )
 }
@@ -785,6 +822,57 @@ function Alert({ tone, message, gmail }: { tone: 'danger' | 'warning'; message: 
           </button>
         )}
       </div>
+    </div>
+  )
+}
+
+/** Jobs waiting behind the email in progress (queued with the shortcut). */
+function UpNext({ state, surface, onSkip }: { state: QuickOutreachState; surface: OutreachSurface; onSkip: () => void }) {
+  const [queue, setQueue] = useState<QueuedOutreach[]>([])
+  useEffect(() => {
+    void outreachQueueItem.getValue().then(setQueue)
+    return outreachQueueItem.watch((value) => setQueue(value ?? []))
+  }, [])
+  if (!queue.length) return null
+  const firstLine = (text: string) => text.split('\n').find((line) => line.trim())?.trim() ?? 'Job post'
+  const waitingFor =
+    state.phase === 'review'
+      ? 'The next one starts after you send or discard this email.'
+      : state.phase === 'error'
+        ? 'Waiting: try this one again, or skip it.'
+        : state.phase === 'working'
+          ? 'The next one starts when this one is done.'
+          : 'Starting the next one…'
+  return (
+    <div className={`ox-queue ox-queue-${surface}`} aria-label="Up next">
+      <div className="ox-queue-head">
+        <strong>Up next</strong>
+        <span className="ox-queue-count num">{queue.length}</span>
+        <span className="spacer" />
+        {state.phase === 'error' && (
+          <button type="button" className="link small" onClick={onSkip}>Skip to next job</button>
+        )}
+      </div>
+      <ol className="ox-queue-list">
+        {queue.slice(0, 4).map((item, index) => (
+          <li key={item.id}>
+            <span className="ox-queue-n num">{index + 1}</span>
+            <span className="truncate" title={firstLine(item.jobText)}>{firstLine(item.jobText)}</span>
+            {item.mode === 'send' && <span className="ox-queue-tag" title="Sends directly when Ansly is sure">Auto-send</span>}
+            <button
+              type="button"
+              className="ox-queue-remove"
+              aria-label="Remove from queue"
+              title="Remove from queue"
+              onClick={() => void send('quickOutreachDequeue', { id: item.id })}
+            >
+              <Icon name="x" size={12} />
+            </button>
+          </li>
+        ))}
+        {queue.length > 4 && <li className="muted">and {queue.length - 4} more</li>}
+      </ol>
+      <p className="ox-fine">{waitingFor}</p>
     </div>
   )
 }

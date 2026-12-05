@@ -17,9 +17,14 @@ import { getValidSession, isValidSession, sessionItem } from '@/lib/session'
 import { clearRun, getRun, handOffToNewTab, isActiveRun, saveRun } from '@/lib/agent/runs'
 import {
   quickOutreachItem,
+  outreachQueueItem,
+  drainQueue,
+  enqueueOutreach,
+  removeQueued,
   resetQuickOutreach,
   runQuickOutreach,
   sendReviewed,
+  type OutreachQueueApi,
   type QuickOutreachApi,
 } from '@/lib/outreach/quick'
 import { firstTailorOffer, getSettings, migrateFromV1, settingsItem, sitesNoticeItem } from '@/lib/settings'
@@ -136,7 +141,7 @@ const AGENT_STEP_TIMEOUT_MS = 150_000
 /** Writing the email is one large model call. */
 const OUTREACH_COMPOSE_TIMEOUT_MS = 150_000
 
-const quickOutreach: QuickOutreachApi = {
+const quickOutreach: QuickOutreachApi & OutreachQueueApi = {
   analyze: (req) => apiRequest(deps, 'POST', '/api/v1/job-outreach/analyze', req, { timeoutMs: OUTREACH_COMPOSE_TIMEOUT_MS }),
   compose: (id, notes) =>
     apiRequest(deps, 'POST', `/api/v1/job-outreach/${encodeURIComponent(id)}/compose`, {
@@ -147,6 +152,8 @@ const quickOutreach: QuickOutreachApi = {
   remove: (id) => apiRequest(deps, 'DELETE', `/api/v1/job-outreach/${encodeURIComponent(id)}`),
   save: (state) => quickOutreachItem.setValue(state),
   load: () => quickOutreachItem.getValue(),
+  loadQueue: () => outreachQueueItem.getValue(),
+  saveQueue: (queue) => outreachQueueItem.setValue(queue),
   async notify(title, message) {
     // Only when the popup is closed: an open popup already shows the result.
     try {
@@ -259,10 +266,13 @@ const handlers: Handlers = {
     apiRequest(deps, 'POST', `/api/v1/applications/${encodeURIComponent(id)}/outcome`, request),
   async quickOutreachStart(payload) {
     const run = await runQuickOutreach(quickOutreach, payload)
+    if (run.ok) await drainQueue(quickOutreach)
     return run.ok ? ok(run.state) : outreachFailure(run.message)
   },
   async quickOutreachSend(payload) {
     const run = await sendReviewed(quickOutreach, payload)
+    // Sent: the next queued job starts.
+    if (run.ok) await drainQueue(quickOutreach)
     return run.ok ? ok(run.state) : outreachFailure(run.message)
   },
   async quickOutreachReset() {
@@ -271,6 +281,17 @@ const handlers: Handlers = {
     } catch {
       await quickOutreachItem.setValue({ phase: 'idle' })
     }
+    // Discarded, or done with the sent email: the next queued job starts (the caller doesn't wait for it).
+    void whileAlive(() => drainQueue(quickOutreach), { ping: () => browser.runtime.getPlatformInfo() })
+    return ok(null)
+  },
+  async quickOutreachEnqueue(payload) {
+    const result = await enqueueOutreach(quickOutreach, payload)
+    if (!result.ok) return outreachFailure(result.message)
+    return ok(result.queued ? { queued: true as const, position: result.position } : { queued: false as const })
+  },
+  async quickOutreachDequeue({ id }) {
+    await removeQueued(quickOutreach, id)
     return ok(null)
   },
   agentStep: (payload) =>
