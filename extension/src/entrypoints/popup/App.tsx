@@ -9,6 +9,7 @@ import { LENGTHS, TONES } from '@/lib/style'
 import { getStatus, type ExtensionStatus, type StatusCheck } from '@/lib/status'
 import { buildLabel, diskBuild, isUnpacked, reloadExtension, RUNNING_BUILD } from '@/lib/update'
 import { Brand, Icon, IconTile } from '@/components/brand'
+import { Outreach } from './Outreach'
 import { Sites } from './Sites'
 import { injectIntoTab } from '@/lib/sites'
 
@@ -260,6 +261,8 @@ export default function App() {
         </section>
       )}
 
+      {connected && settings?.quickOutreach && <Outreach />}
+
       {onLinkedInPostSearch && (
         <section className="card leads" aria-label="LinkedIn leads">
           <div className="card-head">
@@ -398,6 +401,16 @@ export default function App() {
                 {shortcut ?? 'Not set'}
               </button>
             </div>
+          </section>
+
+          <h3 className="overline">Job Outreach</h3>
+          <section className="settings">
+            <Toggle
+              label="Show Job Outreach in this popup"
+              help="Paste a job ad here and Ansly emails the address in it from your Gmail."
+              checked={settings.quickOutreach}
+              onChange={(v) => void patch({ quickOutreach: v })}
+            />
           </section>
 
           <h3 className="overline">Answers</h3>

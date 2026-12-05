@@ -15,6 +15,13 @@ import { fetchProfileSummary } from '@/lib/profile-summary'
 import { fetchProfileValues } from '@/lib/profile-values'
 import { getValidSession, isValidSession, sessionItem } from '@/lib/session'
 import { clearRun, getRun, handOffToNewTab, isActiveRun, saveRun } from '@/lib/agent/runs'
+import {
+  quickOutreachItem,
+  resetQuickOutreach,
+  runQuickOutreach,
+  sendReviewed,
+  type QuickOutreachApi,
+} from '@/lib/outreach/quick'
 import { firstTailorOffer, getSettings, migrateFromV1, settingsItem, sitesNoticeItem } from '@/lib/settings'
 import {
   enabledSites,
@@ -103,6 +110,45 @@ type Handlers = {
 /** One agent step is a large model call; give it longer than ordinary requests. */
 const AGENT_STEP_TIMEOUT_MS = 150_000
 
+/** Writing the email is one large model call. */
+const OUTREACH_COMPOSE_TIMEOUT_MS = 150_000
+
+const quickOutreach: QuickOutreachApi = {
+  analyze: (req) => apiRequest(deps, 'POST', '/api/v1/job-outreach/analyze', req, { timeoutMs: OUTREACH_COMPOSE_TIMEOUT_MS }),
+  compose: (id, notes) =>
+    apiRequest(deps, 'POST', `/api/v1/job-outreach/${encodeURIComponent(id)}/compose`, {
+      mode: 'analyze_and_send',
+      ...(notes ? { notes } : {}),
+    }, { timeoutMs: OUTREACH_COMPOSE_TIMEOUT_MS }),
+  send: (id, req) => apiRequest(deps, 'POST', `/api/v1/job-outreach/${encodeURIComponent(id)}/send`, req),
+  remove: (id) => apiRequest(deps, 'DELETE', `/api/v1/job-outreach/${encodeURIComponent(id)}`),
+  save: (state) => quickOutreachItem.setValue(state),
+  load: () => quickOutreachItem.getValue(),
+  async notify(title, message) {
+    // Only when the popup is closed: an open popup already shows the result.
+    try {
+      const runtime = browser.runtime as unknown as {
+        getContexts?: (filter: { contextTypes: string[] }) => Promise<unknown[]>
+      }
+      if (runtime.getContexts && (await runtime.getContexts({ contextTypes: ['POPUP'] })).length) return
+    } catch {
+      // Older browsers: notify anyway.
+    }
+    try {
+      await browser.notifications.create(`ansly-outreach-${Date.now()}`, {
+        type: 'basic',
+        iconUrl: browser.runtime.getURL('/icon/128.png'),
+        title,
+        message,
+      })
+    } catch {
+      // Notifications blocked: the popup shows the result next time it opens.
+    }
+  },
+}
+
+const outreachFailure = (message: string) => ({ ok: false as const, error: { code: 'bad_request' as const, message } })
+
 const noTab = { ok: false as const, error: { code: 'bad_request' as const, message: 'The Apply Agent runs in a browser tab.' } }
 
 const handlers: Handlers = {
@@ -188,6 +234,22 @@ const handlers: Handlers = {
     apiRequest(deps, 'POST', `/api/v1/applications/${encodeURIComponent(id)}/status`, request),
   completeApplication: ({ id, request }) =>
     apiRequest(deps, 'POST', `/api/v1/applications/${encodeURIComponent(id)}/outcome`, request),
+  async quickOutreachStart(payload) {
+    const run = await runQuickOutreach(quickOutreach, payload)
+    return run.ok ? ok(run.state) : outreachFailure(run.message)
+  },
+  async quickOutreachSend(payload) {
+    const run = await sendReviewed(quickOutreach, payload)
+    return run.ok ? ok(run.state) : outreachFailure(run.message)
+  },
+  async quickOutreachReset() {
+    try {
+      await resetQuickOutreach(quickOutreach)
+    } catch {
+      await quickOutreachItem.setValue({ phase: 'idle' })
+    }
+    return ok(null)
+  },
   agentStep: (payload) =>
     apiRequest(deps, 'POST', '/api/v1/applications/agent/step', payload, { timeoutMs: AGENT_STEP_TIMEOUT_MS }),
   async agentGetRun(_payload, sender) {

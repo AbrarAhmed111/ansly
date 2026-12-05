@@ -53,6 +53,7 @@ import type { AgentRun } from './agent/runner'
 import type { ProfileSummary } from './profile-summary'
 import type { LinkedInPostPreview } from './leads/linkedin-posts'
 import type { Settings } from './settings'
+import type { QuickOutreachEdits, QuickOutreachMode, QuickOutreachState } from './outreach/quick'
 
 export type ErrorCode =
   | 'not_connected'
@@ -135,6 +136,10 @@ export interface RequestMap {
   agentGetRun: { payload: null; response: AgentRun | null }
   agentSaveRun: { payload: AgentRun; response: null }
   agentClearRun: { payload: null; response: null }
+  /** Popup Job Outreach: the background writes (and, when safe, sends) the email; state lives in storage. */
+  quickOutreachStart: { payload: { jobText: string; notes: string; mode: QuickOutreachMode }; response: QuickOutreachState }
+  quickOutreachSend: { payload: { edits: QuickOutreachEdits; confirmDuplicate: boolean }; response: QuickOutreachState }
+  quickOutreachReset: { payload: null; response: null }
 }
 
 export type RequestType = keyof RequestMap

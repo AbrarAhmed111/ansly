@@ -26,6 +26,8 @@ export interface Settings {
   applicationAgentMode: ApplicationAgentMode
   /** Never submit a website application unless the user explicitly enables it. */
   automaticSubmissionEnabled: boolean
+  /** Show Job Outreach (paste a job ad, email the employer) in the toolbar popup. */
+  quickOutreach: boolean
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -41,6 +43,7 @@ export const DEFAULT_SETTINGS: Settings = {
   offerTailoring: true,
   applicationAgentMode: 'normal',
   automaticSubmissionEnabled: false,
+  quickOutreach: true,
 }
 
 export const settingsItem = storage.defineItem<Settings>('sync:settings', {
