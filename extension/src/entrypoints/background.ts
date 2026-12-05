@@ -68,6 +68,29 @@ async function withSession<T>(fn: (token: string) => Promise<T>): Promise<Result
 }
 
 const CONTEXT_MENU_ID = 'ansly-answer'
+const OUTREACH_MENU_ID = 'ansly-outreach'
+
+/** The longest text selection in the tab's frames, line breaks kept (the shortcut / menu click grants activeTab). */
+async function tabSelection(tabId: number): Promise<string> {
+  try {
+    const results = await browser.scripting.executeScript({
+      target: { tabId, allFrames: true },
+      func: () => window.getSelection()?.toString() ?? '',
+    })
+    return results
+      .map((r) => (typeof r.result === 'string' ? r.result.trim() : ''))
+      .sort((a, b) => b.length - a.length)[0] ?? ''
+  } catch {
+    return ''
+  }
+}
+
+/** Ctrl+Shift+E / right-click: the selected job post goes to the outreach card, which starts writing at once. */
+async function outreachFromSelection(tabId: number, fallbackText = ''): Promise<void> {
+  if (!(await getSettings()).quickOutreach) return
+  const text = (await tabSelection(tabId)) || fallbackText.trim()
+  await sendToTab(tabId, { ansly: true, type: 'openOutreach', ...(text ? { text } : {}) }, 0)
+}
 
 /**
  * Sends a message to a tab's content script. On a site that isn't enabled there is
@@ -316,14 +339,18 @@ export default defineBackground(() => {
   // Keyboard shortcut: ask the active tab to open Ansly for the focused field.
   // On a site that isn't enabled, the shortcut is a one-time "Scan this page" (activeTab).
   browser.commands.onCommand.addListener(async (command) => {
-    if (command !== 'generate-answer') return
+    if (command !== 'generate-answer' && command !== 'outreach-selection') return
     const [tab] = await browser.tabs.query({ active: true, currentWindow: true })
-    if (tab?.id != null) await sendToTab(tab.id, { ansly: true, type: 'shortcut' })
+    if (tab?.id == null) return
+    if (command === 'outreach-selection') await outreachFromSelection(tab.id)
+    else await sendToTab(tab.id, { ansly: true, type: 'shortcut' })
   })
 
   // Right-click → "Answer with Ansly": works on any editable field, detected or not.
   browser.contextMenus.onClicked.addListener(async (info, tab) => {
-    if (info.menuItemId !== CONTEXT_MENU_ID || tab?.id == null) return
+    if (tab?.id == null) return
+    if (info.menuItemId === OUTREACH_MENU_ID) return outreachFromSelection(tab.id, info.selectionText ?? '')
+    if (info.menuItemId !== CONTEXT_MENU_ID) return
     await sendToTab(tab.id, { ansly: true, type: 'contextAnswer' }, info.frameId)
   })
 
@@ -380,6 +407,7 @@ export default defineBackground(() => {
   browser.runtime.onInstalled.addListener(async ({ reason }) => {
     await browser.contextMenus.removeAll()
     browser.contextMenus.create({ id: CONTEXT_MENU_ID, title: 'Answer with Ansly', contexts: ['editable'] })
+    browser.contextMenus.create({ id: OUTREACH_MENU_ID, title: 'Email this job with Ansly', contexts: ['selection'] })
     if (reason === 'install') {
       await sitesNoticeItem.setValue(false)
       await browser.tabs.create({ url: `${WEB_URL}/extension` })

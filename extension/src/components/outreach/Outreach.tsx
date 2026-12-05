@@ -107,12 +107,14 @@ export type OutreachSurface = 'popup' | 'page'
  * Job Outreach: paste a job ad, Ansly writes the email and sends it. Shared by the toolbar popup and the
  * in-page card (bottom right); the run itself lives in the background, so both show the same state.
  */
-export function Outreach({ source, surface = 'popup', initialJobText }: {
+export function Outreach({ source, surface = 'popup', initialJobText, request }: {
   source: PageTextSource
   /** The popup draws its own card; the page card supplies the frame (header bar, close, minimize). */
   surface?: OutreachSurface
   /** Fills an empty job ad box once (the job on the current page). */
   initialJobText?: string
+  /** Text the user selected and sent with Ctrl+Shift+E: write the email from it now (review before sending). */
+  request?: { text: string; nonce: number } | null
 }) {
   const [state, setState] = useState<QuickOutreachState | null>(null)
   const [draft, setDraft] = useState<{ jobText: string; notes: string } | null>(null)
@@ -120,6 +122,8 @@ export function Outreach({ source, surface = 'popup', initialJobText }: {
   const [error, setError] = useState<string | null>(null)
   const [hint, setHint] = useState<string | null>(null)
   const [now, setNow] = useState(Date.now())
+  const [notice, setNotice] = useState<string | null>(null)
+  const handled = useRef<number | null>(null)
 
   useEffect(() => {
     void quickOutreachItem.getValue().then(setState)
@@ -136,6 +140,26 @@ export function Outreach({ source, surface = 'popup', initialJobText }: {
     }
   }, [])
 
+  // A selection sent with the shortcut: start writing at once, unless an email is already in progress.
+  useEffect(() => {
+    if (!request || !state || !draft || handled.current === request.nonce) return
+    handled.current = request.nonce
+    const text = request.text.slice(0, MAX_JOB_TEXT)
+    setNotice(null)
+    if (state.phase === 'working' && !isStale(state)) {
+      setNotice('Ansly is still writing your last email. Your selection will be here when it’s done.')
+      updateDraft({ jobText: text })
+      return
+    }
+    if (state.phase === 'review' && !isStale(state)) {
+      setNotice('Send or discard this email first. Your selection is saved for the next one.')
+      updateDraft({ jobText: text })
+      return
+    }
+    updateDraft({ jobText: text })
+    void start('review', text, draft.notes)
+  })
+
   if (!state || !draft) {
     return <section className={`ox${surface === 'popup' ? ' card outreach' : ''}`} aria-busy="true" aria-label="Job Outreach" />
   }
@@ -150,6 +174,7 @@ export function Outreach({ source, surface = 'popup', initialJobText }: {
     const invalid = validateJobText(jobText)
     if (invalid) return setError(invalid)
     setError(null)
+    setNotice(null)
     // Show progress at once; the background confirms it through storage.
     setState({ phase: 'working', step: 0, mode, jobText, notes, updatedAt: Date.now() })
     const result = await send('quickOutreachStart', { jobText, notes, mode })
@@ -191,6 +216,13 @@ export function Outreach({ source, surface = 'popup', initialJobText }: {
             <span className="truncate" title={role}>{role}</span>
           </div>
         )
+      )}
+
+      {notice && (
+        <div className="ox-banner t-info" role="status">
+          <Icon name="info" size={16} />
+          <div><span>{notice}</span></div>
+        </div>
       )}
 
       {composing && (

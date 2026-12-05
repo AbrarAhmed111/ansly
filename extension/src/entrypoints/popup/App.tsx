@@ -9,7 +9,7 @@ import { LENGTHS, TONES } from '@/lib/style'
 import { getStatus, type ExtensionStatus, type StatusCheck } from '@/lib/status'
 import { buildLabel, diskBuild, isUnpacked, reloadExtension, RUNNING_BUILD } from '@/lib/update'
 import { Brand, Icon, IconTile } from '@/components/brand'
-import { Outreach } from './Outreach'
+import { OutreachLauncher } from './OutreachLauncher'
 import { Sites } from './Sites'
 import { injectIntoTab } from '@/lib/sites'
 
@@ -73,6 +73,7 @@ export default function App() {
   const [summary, setSummary] = useState<ProfileSummary | null>(null)
   const [settings, setSettings] = useState<Settings | null>(null)
   const [shortcut, setShortcut] = useState<string | null>(null)
+  const [outreachShortcut, setOutreachShortcut] = useState<string | null>(null)
   const [status, setStatus] = useState<ExtensionStatus | null>(null)
   const [showStatus, setShowStatus] = useState(false)
   const [diagnosticsNote, setDiagnosticsNote] = useState<string | null>(null)
@@ -96,6 +97,7 @@ export default function App() {
     void getSettings().then(setSettings)
     void browser.commands.getAll().then((commands) => {
       setShortcut(commands.find((c) => c.name === 'generate-answer')?.shortcut || null)
+      setOutreachShortcut(commands.find((c) => c.name === 'outreach-selection')?.shortcut || null)
     })
     void browser.tabs.query({ active: true, currentWindow: true }).then(([tab]) => setActiveTabUrl(tab?.url ?? ''))
   }, [])
@@ -261,7 +263,7 @@ export default function App() {
         </section>
       )}
 
-      {connected && settings?.quickOutreach && <Outreach />}
+      {connected && settings?.quickOutreach && <OutreachLauncher />}
 
       {onLinkedInPostSearch && (
         <section className="card leads" aria-label="LinkedIn leads">
@@ -406,11 +408,22 @@ export default function App() {
           <h3 className="overline">Job Outreach</h3>
           <section className="settings">
             <Toggle
-              label="Show Job Outreach in this popup"
-              help="Paste a job ad here and Ansly emails the address in it from your Gmail."
+              label="Job Outreach"
+              help="Paste a job ad and Ansly emails the address in it from your Gmail. Opens at the bottom right of the page, and offers itself on job posts that list an email."
               checked={settings.quickOutreach}
               onChange={(v) => void patch({ quickOutreach: v })}
             />
+            {settings.quickOutreach && (
+              <div className="row">
+                <span>
+                  Email a selected job post
+                  <small>Select the post’s text on any page, then press this. You review the email before it’s sent.</small>
+                </span>
+                <button className="kbd" onClick={() => void browser.tabs.create({ url: extensionShortcutsUrl() })} title="Change the shortcut">
+                  {outreachShortcut ?? 'Set a key'}
+                </button>
+              </div>
+            )}
           </section>
 
           <h3 className="overline">Answers</h3>

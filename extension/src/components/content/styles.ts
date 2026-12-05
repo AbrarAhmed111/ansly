@@ -1,5 +1,6 @@
 import { fontStack, gradients, linearGradient } from '@ansly/design'
 import { themeCss } from '@/lib/theme-css'
+import { OUTREACH_CSS } from '@/components/outreach/styles'
 
 /** Styles for the in-page UI. Injected into Ansly's shadow root, so page CSS can't touch them. Colours come from @ansly/design. */
 
@@ -323,6 +324,23 @@ label.inline { display: inline-flex; align-items: center; gap: 6px; font-size: 1
 .footer-row .btn { flex: 1; min-width: 0; }
 .footer-row .btn.primary { flex: 1.4; }
 @media (prefers-reduced-motion: reduce) { .live-dot.on { animation: none; } .pill { animation: none; } }
+.outreach-pill-wrap { position: fixed; z-index: 2147483646; right: 20px; display: inline-flex; align-items: center; gap: 4px; }
+.outreach-pill-wrap .pill { position: static; }
+.outreach-card { width: min(380px, calc(100vw - 32px)); max-height: min(640px, calc(100vh - 32px)); }
+.outreach-card .body { padding: 14px; }
+.outreach-header-title {
+  font-size: 13px; font-weight: 500; color: rgb(var(--a-muted)); padding-left: 9px; margin-left: 2px; border-left: 1px solid rgb(var(--a-border));
+}
+.outreach-pill { gap: 8px; }
+.outreach-pill .spinner { width: 14px; height: 14px; }
+.outreach-pill.needs-you { border-color: rgb(var(--a-warning) / .5); }
+.pill-badge { width: 7px; height: 7px; border-radius: 999px; background: rgb(var(--a-warning)); box-shadow: 0 0 0 3px rgb(var(--a-warning) / .2); }
+/* Keep Send in reach while the email scrolls. */
+.outreach-card .ox > .actions:last-child, .outreach-card .ox-review > .actions:last-child {
+  position: sticky; bottom: -14px; z-index: 1; margin: 0 -14px -14px; padding: 10px 14px 14px;
+  background: rgb(var(--a-surface)); border-top: 1px solid rgb(var(--a-border));
+}
+${OUTREACH_CSS}
 .tailor-changes ul { margin: 4px 0 0; padding-left: 18px; font-size: 13px; line-height: 1.6; }
 
 /* Filled fields get a subtle outline: red when the fill didn't stick. */

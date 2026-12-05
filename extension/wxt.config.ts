@@ -68,6 +68,10 @@ export default defineConfig({
         suggested_key: { default: 'Alt+Shift+A', mac: 'Alt+Shift+A' },
         description: 'Answer the focused field with Ansly',
       },
+      'outreach-selection': {
+        suggested_key: { default: 'Ctrl+Shift+E', mac: 'Command+Shift+E' },
+        description: 'Email the employer from the selected job post',
+      },
     },
   }),
 })

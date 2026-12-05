@@ -24,13 +24,29 @@ export default defineContentScript({
     w[LOADED] = true
     ctx.onInvalidated(() => delete w[LOADED])
 
+    // The popup's Job Outreach button can open the card on any page, before anything else would show UI here.
+    let openOutreach: { text?: string } | null = null
+    let wake: (() => void) | null = null
+    const earlyListener = (message: TabMessage) => {
+      if (message?.type !== 'openOutreach' || window.top !== window) return undefined
+      openOutreach = { text: message.text }
+      wake?.()
+      return Promise.resolve({ ok: true })
+    }
+    browser.runtime.onMessage.addListener(earlyListener)
+    ctx.onInvalidated(() => browser.runtime.onMessage.removeListener(earlyListener))
+
     // Pages without text fields or a job posting never get UI.
     const hasFields = () => Boolean(document.querySelector('textarea, input, [contenteditable]'))
     const hasJob = () => Boolean(peekJob(document))
     const hasPostSearch = () => isLinkedInPostSearchUrl(window.location.href)
-    if (!hasFields() && !hasJob() && !hasPostSearch()) {
+    if (!hasFields() && !hasJob() && !hasPostSearch() && openOutreach === null) {
       // ...unless they arrive later (single-page apps). The job check is throttled: it reads more of the page.
       await new Promise<void>((resolve) => {
+        wake = () => {
+          observer.disconnect()
+          resolve()
+        }
         let lastJobCheck = 0
         const observer = new MutationObserver(() => {
           const now = Date.now()
@@ -67,8 +83,10 @@ export default defineContentScript({
 
     const settings = await send('getSettings', null)
     if (!settings.ok) throw new Error(`Could not load Ansly settings: ${settings.error.message}`)
+    // From here the App answers "openOutreach" itself.
+    browser.runtime.onMessage.removeListener(earlyListener)
     const root = createRoot(mount)
-    root.render(<App host={host} initialSettings={settings.data} subscribe={subscribe} />)
+    root.render(<App host={host} initialSettings={settings.data} subscribe={subscribe} openOutreach={openOutreach} />)
 
     ctx.onInvalidated(() => {
       root.unmount()

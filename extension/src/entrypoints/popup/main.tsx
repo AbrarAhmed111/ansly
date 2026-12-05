@@ -1,6 +1,7 @@
 import { gradients, linearGradient } from '@ansly/design';
 import React from 'react';
 import ReactDOM from 'react-dom/client';
+import { OUTREACH_CSS } from '@/components/outreach/styles';
 import { themeCss } from '@/lib/theme-css';
 import App from './App.tsx';
 import './style.css';

@@ -21,6 +21,7 @@ import { Popover, type PopoverTarget } from './Popover'
 import { LeadsCard, pagePosts, usePostSearch } from './LeadsCard'
 import { TailorCard } from './TailorCard'
 import { ApplyCard } from './ApplyCard'
+import { EMAIL_IN_TEXT, OutreachCard } from './OutreachCard'
 import { isActiveRun, type AgentRun } from '@/lib/agent/runner'
 import { LogoMark } from '@/components/brand'
 
@@ -212,10 +213,12 @@ const KIND_LABELS: Record<string, string> = {
   number: 'number', ignored: 'ignored',
 }
 
-export function App({ host, initialSettings, subscribe }: {
+export function App({ host, initialSettings, subscribe, openOutreach = null }: {
   host: HTMLElement
   initialSettings: Settings
   subscribe: (onChange: (s: Settings) => void) => () => void
+  /** The popup / Ctrl+Shift+E injected Ansly here: open the outreach card at once (with the selected text). */
+  openOutreach?: { text?: string } | null
 }) {
   const [settings, setSettings] = useState(initialSettings)
   const [all, setAll] = useState<TrackedField[]>([])
@@ -244,6 +247,15 @@ export function App({ host, initialSettings, subscribe }: {
   // Popup "Apply with Ansly": open the agent here even where no job posting was detected.
   const [applyRequested, setApplyRequested] = useState(0)
   const [applyFormDismissed, setApplyFormDismissed] = useState(false)
+  // Job Outreach card (bottom right): opened from the popup, or from the pill on job posts that list an email.
+  const [outreachOpen, setOutreachOpen] = useState(Boolean(openOutreach) && window.top === window)
+  const [outreachUsed, setOutreachUsed] = useState(Boolean(openOutreach) && window.top === window)
+  // Selected text to start writing from (Ctrl+Shift+E / right-click); a new nonce starts a new email.
+  const [outreachRequest, setOutreachRequest] = useState<{ text: string; nonce: number } | null>(
+    openOutreach?.text ? { text: openOutreach.text, nonce: Date.now() } : null,
+  )
+  const [outreachDismissed, setOutreachDismissed] = useState<Set<string>>(new Set())
+  const [emailJobs, setEmailJobs] = useState<Record<string, boolean>>({})
   const trackedJobs = useRef(new Set<string>())
   // Per job: open the offer card by itself (first visit, full description on the page) or start as the pill.
   const [autoOpen, setAutoOpen] = useState<Record<string, boolean>>({})
@@ -278,6 +290,14 @@ export function App({ host, initialSettings, subscribe }: {
       () => setAutoOpen((m) => ({ ...m, [key]: false })),
     )
   }, [jobPage, autoOpen])
+
+  // Does this posting list an email address? Read locally, once per job; nothing leaves the page.
+  useEffect(() => {
+    if (!jobPage || jobPage.key in emailJobs || window.top !== window) return
+    const extracted = extractJob(document)
+    const text = extracted.ok ? extracted.job.description : ''
+    setEmailJobs((m) => ({ ...m, [jobPage.key]: EMAIL_IN_TEXT.test(text) }))
+  }, [jobPage, emailJobs])
 
   // One "job_detected" event per job shown (no job text is sent).
   useEffect(() => {
@@ -411,6 +431,14 @@ export function App({ host, initialSettings, subscribe }: {
         pagePosts.scan(document, window.location.href)
         return { ok: true, data: pagePosts.preview() }
       }
+      if ((message as TabMessage)?.type === 'openOutreach') {
+        if (window.top !== window) return
+        const text = (message as Extract<TabMessage, { type: 'openOutreach' }>).text
+        if (text) setOutreachRequest({ text, nonce: Date.now() })
+        setOutreachOpen(true)
+        setOutreachUsed(true)
+        return { ok: true }
+      }
       if ((message as TabMessage)?.type === 'startApplyAgent') {
         if (window.top !== window) return
         setApplyRequested((n) => n + 1)
@@ -462,7 +490,45 @@ export function App({ host, initialSettings, subscribe }: {
     else f.controls[0]?.focus()
   }, [])
 
-  if (!enabled) return null
+  const showTailor = Boolean(
+    jobPage &&
+      !indeedApplicationPage &&
+      settings.offerTailoring &&
+      !dismissedJobs.has(jobPage.key) &&
+      jobPage.key in autoOpen,
+  )
+  const outreachJobKey = jobPage?.key ?? `page:${window.location.origin}${window.location.pathname}`
+  const outreachPill =
+    window.top === window &&
+    settings.quickOutreach &&
+    !outreachDismissed.has(outreachJobKey) &&
+    (outreachUsed || Boolean(jobPage && emailJobs[jobPage.key]))
+  // The highest Ansly pill already in the corner (fill-all 20px; Apply/Tailor 20px, or 64/108px above fill-all).
+  const stacked = detected.length > 0
+  const topPill = showTailor ? (stacked ? 108 : 20) : showApply ? (stacked ? 64 : 20) : stacked ? 20 : null
+  const outreach = (outreachOpen || outreachPill) && (
+    <div hidden={panelOpen}>
+      <OutreachCard
+        open={outreachOpen}
+        showPill={outreachPill}
+        bottom={topPill === null ? 20 : topPill + 44}
+        extract={jobPage ? () => extractJob(document) : null}
+        request={outreachRequest}
+        onOpen={() => {
+          setOutreachOpen(true)
+          setOutreachUsed(true)
+        }}
+        onMinimize={() => setOutreachOpen(false)}
+        onDismiss={() => {
+          setOutreachOpen(false)
+          setOutreachDismissed((s) => new Set(s).add(outreachJobKey))
+        }}
+      />
+    </div>
+  )
+
+  // Paused everywhere: only an outreach card the user opened from the popup.
+  if (!enabled) return outreachOpen ? <div className="root" data-theme={settings.theme}>{outreach}</div> : null
   const viewport = { width: window.innerWidth, height: window.innerHeight }
   const visible = (f: TrackedField) => {
     const box = boxOf(f.el)
@@ -593,11 +659,7 @@ export function App({ host, initialSettings, subscribe }: {
         </div>
       )}
 
-      {jobPage &&
-        !isIndeedApplicationPage(new URL(window.location.href)) &&
-        settings.offerTailoring &&
-        !dismissedJobs.has(jobPage.key) &&
-        jobPage.key in autoOpen && (
+      {jobPage && showTailor && (
         // Hidden (not unmounted) while the fill-all panel is open, so a running tailoring keeps its progress.
         <div hidden={panelOpen}>
           <TailorCard
@@ -611,6 +673,8 @@ export function App({ host, initialSettings, subscribe }: {
           />
         </div>
       )}
+
+      {outreach}
 
       {postSearch.searchKey && dismissedSearch !== postSearch.searchKey && !panelOpen && (
         <LeadsCard key={postSearch.searchKey} count={postSearch.count} onDismiss={() => setDismissedSearch(postSearch.searchKey)} />

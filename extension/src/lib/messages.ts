@@ -160,6 +160,13 @@ export type TabMessage =
   | { ansly: true; type: 'collectLinkedInPosts' }
   /** Popup "Apply with Ansly": opens the Apply Agent on this page, even where no job was detected. */
   | { ansly: true; type: 'startApplyAgent' }
+  /** Popup "Job Outreach": opens the outreach card at the bottom right of this page. */
+  | {
+      ansly: true
+      type: 'openOutreach'
+      /** Text the user selected (shortcut / right-click): Ansly starts writing the email from it at once. */
+      text?: string
+    }
 
 export function isRequest(message: unknown): message is Request {
   return typeof message === 'object' && message !== null && (message as Request).ansly === true && 'type' in message
