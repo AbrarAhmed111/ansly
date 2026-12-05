@@ -271,8 +271,8 @@ const handlers: Handlers = {
   },
   async quickOutreachSend(payload) {
     const run = await sendReviewed(quickOutreach, payload)
-    // Sent: the next queued job starts.
-    if (run.ok) await drainQueue(quickOutreach)
+    // Sent: the next queued job starts after a short pause on the sent screen (the caller doesn't wait for it).
+    if (run.ok) void whileAlive(() => drainQueue(quickOutreach), { ping: () => browser.runtime.getPlatformInfo() })
     return run.ok ? ok(run.state) : outreachFailure(run.message)
   },
   async quickOutreachReset() {

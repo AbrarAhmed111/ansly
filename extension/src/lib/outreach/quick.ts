@@ -84,7 +84,13 @@ export interface QuickOutreachApi {
   notify?: (title: string, message: string) => Promise<void>
   newId?: () => string
   now?: () => number
+  sleep?: (ms: number) => Promise<void>
+  /** How long a sent email stays on screen before the next queued job replaces it. */
+  sentPauseMs?: number
 }
+
+/** The "Application sent" screen shows this long before the next job in the queue starts by itself. */
+export const SENT_PAUSE_MS = 5_000
 
 const failed = (message: string) => ({ ok: false as const, message })
 
@@ -323,7 +329,16 @@ export async function drainQueue(api: QuickOutreachApi & OutreachQueueApi): Prom
   draining = true
   try {
     const now = api.now ?? Date.now
+    const sleep = api.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
+    const pause = api.sentPauseMs ?? SENT_PAUSE_MS
     for (;;) {
+      // Let the user see "Application sent" before the next job replaces it ("Start now" ends the wait early).
+      for (;;) {
+        const current = await api.load()
+        const left = current.phase === 'sent' ? pause - (now() - current.updatedAt) : 0
+        if (left <= 0) break
+        await sleep(Math.min(left, 250))
+      }
       const next = await serial(async () => {
         if (holdsQueue(await api.load(), now())) return null
         const [first, ...rest] = await api.loadQueue()

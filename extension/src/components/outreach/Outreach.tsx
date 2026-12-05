@@ -17,6 +17,7 @@ import {
   type QuickOutreachEdits,
   type QuickOutreachMode,
   type QuickOutreachState,
+  SENT_PAUSE_MS,
 } from '@/lib/outreach/quick'
 
 /** What the user typed before starting, kept when the popup or the page closes. */
@@ -132,6 +133,7 @@ export function Outreach({ source, surface = 'popup', initialJobText, requests =
   const [error, setError] = useState<string | null>(null)
   const [hint, setHint] = useState<string | null>(null)
   const [now, setNow] = useState(Date.now())
+  const queue = useOutreachQueue()
   const [notice, setNotice] = useState<string | null>(null)
   const handled = useRef(0)
   // Banners are news, not state: they fade after a few seconds.
@@ -302,7 +304,7 @@ export function Outreach({ source, surface = 'popup', initialJobText, requests =
       )}
 
       {state.phase === 'sent' && !stale && (
-        <Sent result={state.result} sentAt={state.updatedAt} onNext={() => void reset(false)} />
+        <Sent result={state.result} sentAt={state.updatedAt} now={now} queued={queue.length} onNext={() => void reset(false)} />
       )}
 
       <UpNext state={state} surface={surface} onSkip={() => void reset(false)} />
@@ -770,7 +772,24 @@ function Review({ state, onDiscard, onEditAd }: {
   )
 }
 
-function Sent({ result, sentAt, onNext }: { result: JobOutreachResponse; sentAt: number; onNext: () => void }) {
+/** The jobs waiting in the queue (kept in storage by the background). */
+function useOutreachQueue(): QueuedOutreach[] {
+  const [queue, setQueue] = useState<QueuedOutreach[]>([])
+  useEffect(() => {
+    void outreachQueueItem.getValue().then(setQueue)
+    return outreachQueueItem.watch((value) => setQueue(value ?? []))
+  }, [])
+  return queue
+}
+
+function Sent({ result, sentAt, now, queued, onNext }: {
+  result: JobOutreachResponse
+  sentAt: number
+  now: number
+  /** Jobs waiting: the next one starts by itself after SENT_PAUSE_MS. */
+  queued: number
+  onNext: () => void
+}) {
   const resume = result.resumes.find((item) => item.id === result.resume_id) ?? result.recommended_resume
   const role = roleLine(result)
   const time = new Date(result.sent_at ?? sentAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
@@ -801,10 +820,20 @@ function Sent({ result, sentAt, onNext }: { result: JobOutreachResponse; sentAt:
           <Icon name="arrowUpRight" size={13} />
         </a>
         <button className="btn primary" onClick={onNext}>
-          <Icon name="mail" size={15} />
-          Email another job
+          <Icon name={queued ? 'refresh' : 'mail'} size={15} />
+          {queued ? 'Start next now' : 'Email another job'}
         </button>
       </div>
+      {queued > 0 && (
+        <div className="ox-autonext" role="status">
+          <span>
+            Next job starts in {Math.max(1, Math.ceil((sentAt + SENT_PAUSE_MS - now) / 1000))}s
+          </span>
+          <span className="ox-autonext-bar" aria-hidden="true">
+            <span style={{ width: `${Math.min(100, Math.max(0, ((now - sentAt) / SENT_PAUSE_MS) * 100))}%` }} />
+          </span>
+        </div>
+      )}
     </>
   )
 }
@@ -828,11 +857,7 @@ function Alert({ tone, message, gmail }: { tone: 'danger' | 'warning'; message: 
 
 /** Jobs waiting behind the email in progress (queued with the shortcut). */
 function UpNext({ state, surface, onSkip }: { state: QuickOutreachState; surface: OutreachSurface; onSkip: () => void }) {
-  const [queue, setQueue] = useState<QueuedOutreach[]>([])
-  useEffect(() => {
-    void outreachQueueItem.getValue().then(setQueue)
-    return outreachQueueItem.watch((value) => setQueue(value ?? []))
-  }, [])
+  const queue = useOutreachQueue()
   if (!queue.length) return null
   const firstLine = (text: string) => text.split('\n').find((line) => line.trim())?.trim() ?? 'Job post'
   const waitingFor =

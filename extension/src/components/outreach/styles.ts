@@ -221,6 +221,9 @@ export const OUTREACH_CSS = `
 
 /* Sent */
 .ox .ox-sent { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px 0 2px; text-align: center; }
+.ox .ox-autonext { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: rgb(var(--a-muted)); text-align: center; }
+.ox .ox-autonext-bar { height: 3px; border-radius: 999px; background: rgb(var(--a-border)); overflow: hidden; }
+.ox .ox-autonext-bar > span { display: block; height: 100%; background: rgb(var(--a-accent)); transition: width 1s linear; }
 .ox .ox-sent strong { font-size: 15px; letter-spacing: -0.01em; }
 .ox .ox-sent-mark {
   display: inline-grid; place-items: center; width: 44px; height: 44px; margin-bottom: 4px; border-radius: 999px;

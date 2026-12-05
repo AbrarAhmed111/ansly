@@ -55,6 +55,7 @@ function api(overrides: Partial<QuickOutreachApi & OutreachQueueApi> = {}): Quic
     load: () => quickOutreachItem.getValue(),
     notify: vi.fn(async () => undefined),
     newId: () => `req-${++ids}`,
+    sentPauseMs: 0,
     ...overrides,
   }
 }
@@ -248,6 +249,17 @@ describe('outreach queue', () => {
     expect(await first).toEqual({ ok: true, queued: false })
     expect(deps.analyze).toHaveBeenCalledOnce()
     expect((await outreachQueueItem.getValue()).map((item) => item.jobText)).toEqual([OTHER, THIRD])
+  })
+
+  it('keeps the sent screen up for a moment, then starts the next job by itself', async () => {
+    let clock = 10_000
+    const deps = api({ now: () => clock, sleep: async (ms) => void (clock += ms), sentPauseMs: 5_000 })
+    await quickOutreachItem.setValue({ phase: 'sent', result: response({ status: 'sent' }), updatedAt: clock })
+    await outreachQueueItem.setValue([{ id: 'b', jobText: OTHER, notes: '', mode: 'review', addedAt: 1 }])
+    await drainQueue(deps)
+    expect(clock).toBeGreaterThanOrEqual(15_000)
+    expect(deps.analyze).toHaveBeenCalledWith(expect.objectContaining({ job_text: OTHER }))
+    expect(await outreachQueueItem.getValue()).toEqual([])
   })
 
   it('removes a queued job', async () => {
