@@ -2,6 +2,9 @@ import type { JobOutreachResponse } from '@ansly/types'
 
 const ADDRESS = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
+/** A template slot left in the subject ("[Position Title]"): never sent as is. */
+const SUBJECT_SLOT = /\[[^\]\n]{1,40}\]|<[^>\n]{1,40}>|\{[^}\n]{1,40}\}|\b(?:position|job) title\b/i
+
 /** "a@x.com, b@y.com; c@z.com" -> ["a@x.com", "b@y.com", "c@z.com"]. */
 export function splitAddresses(value: string): string[] {
   return value.split(/[,\s;]+/).filter(Boolean)
@@ -43,6 +46,10 @@ export function sendBlockers(result: JobOutreachResponse, edits: OutreachEdits):
   if (!validAddresses(edits.cc)) blockers.push('Fix the CC email address.')
   if (to.some((address) => hasAddress(edits.cc, address))) blockers.push('Remove the recipient from CC.')
   if (!edits.subject.trim()) blockers.push('Add a subject.')
+  else {
+    const slot = edits.subject.match(SUBJECT_SLOT)?.[0]
+    if (slot) blockers.push(`Replace ${slot} in the subject.`)
+  }
   if (!edits.body.trim()) blockers.push('Write the email.')
   if (!edits.resumeIds.includes(edits.resumeId)) blockers.push('Choose a resume to attach.')
   return blockers

@@ -308,6 +308,43 @@ def test_subject_placeholders_are_personalized(placeholder):
     assert personalized == "Nodejs Developer - Abrar Ahmed"
 
 
+@pytest.mark.parametrize("template", [
+    "Application – [Position Title]",
+    "Application – [Job Title]",
+    "Application – <Position>",
+    "Application – {Role}",
+    "Application – Position Title",
+])
+def test_subject_role_slots_get_the_job_title(template):
+    subject = routes._personalize_subject(
+        template,
+        {"profile": {"full_name": "Abrar Ahmed"}},
+        {"title": "Founding Engineer – Full Stack", "company": "Code Informatics"},
+    )
+    assert subject == "Application – Founding Engineer – Full Stack"
+    assert routes.unfilled_subject_slot(subject) is None
+
+
+def test_subject_company_and_name_slots_are_filled_together():
+    subject = routes._personalize_subject(
+        "[Job Title] at [Company Name] - [Your Name]",
+        {"profile": {"full_name": "Abrar Ahmed"}},
+        {"title": "Backend Engineer", "company": "Acme"},
+    )
+    assert subject == "Backend Engineer at Acme - Abrar Ahmed"
+
+
+def test_unknown_subject_slot_is_reported_and_never_filled_with_a_guess():
+    subject = routes._personalize_subject(
+        "Application – [Position Title] – [Reference No]",
+        {"profile": {"full_name": "Abrar Ahmed"}},
+        {"title": None, "company": None},
+    )
+    assert routes.unfilled_subject_slot(subject) == "[Position Title]"
+    assert routes.unfilled_subject_slot("Application – Backend Engineer – [Reference No]") == "[Reference No]"
+    assert routes.unfilled_subject_slot("Application – Backend Engineer") is None
+
+
 def test_subject_missing_profile_name_never_resolves_placeholder():
     personalized = routes._personalize_subject(
         "Nodejs Developer - Your Name",

@@ -146,7 +146,38 @@ def _extract_cc_addresses(post_text: str) -> List[str]:
     return cc_addresses
 
 
-def _personalize_subject(subject: str, profile_data: Dict[str, Any]) -> str:
+# A template slot left in a subject: "[Position Title]", "<Company>", "{Job Title}".
+BRACKETED_SLOT = re.compile(r"\[[^\]\n]{1,40}\]|<[^>\n]{1,40}>|\{[^}\n]{1,40}\}")
+ROLE_SLOT = re.compile(
+    r"(?i)[\[<{]\s*(?:the\s+)?(?:position|job|role|vacancy|post)(?:\s+(?:title|name|applied\s+for))?\s*[\]>}]"
+    r"|[\[<{]\s*(?:title|job\s+role)\s*[\]>}]"
+    r"|\b(?:position|job)\s+title\b"
+)
+COMPANY_SLOT = re.compile(r"(?i)[\[<{]\s*(?:the\s+)?(?:company|company\s+name|organi[sz]ation(?:\s+name)?|employer)\s*[\]>}]")
+
+
+def _fill_job_slots(subject: str, info: Optional[Dict[str, Any]]) -> str:
+    """Puts the job's own title and company into a requested subject's template slots."""
+    info = info or {}
+    title = str(info.get("title") or "").strip()
+    company = str(info.get("company") or "").strip()
+    if title:
+        subject = ROLE_SLOT.sub(lambda _: title, subject)
+    if company:
+        subject = COMPANY_SLOT.sub(lambda _: company, subject)
+    return subject
+
+
+def unfilled_subject_slot(subject: str) -> Optional[str]:
+    """The first template slot still in the subject (it must never be sent as is)."""
+    match = BRACKETED_SLOT.search(subject or "") or ROLE_SLOT.search(subject or "")
+    return match.group(0) if match else None
+
+
+def _personalize_subject(
+    subject: str, profile_data: Dict[str, Any], info: Optional[Dict[str, Any]] = None,
+) -> str:
+    subject = _fill_job_slots(subject, info)
     profile = (profile_data or {}).get("profile") or {}
     full_name = str(profile.get("full_name") or "").strip()
     if not full_name:
@@ -682,7 +713,11 @@ async def compose_job_outreach(
         )
         if info.get("requested_subject"):
             email.subject = info["requested_subject"]
-        email.subject = _personalize_subject(email.subject, profile_data)
+        email.subject = _personalize_subject(email.subject, profile_data, info)
+        # A template slot Ansly could not fill ("[Reference No]"): the user completes it; never sent as is.
+        subject_slot = unfilled_subject_slot(email.subject) if email.subject else None
+        if subject_slot:
+            info["subject_uncertain"] = True
         if not email.subject or NAME_PLACEHOLDERS.search(email.subject):
             values = {
                 "status": "needs_review",
@@ -735,6 +770,8 @@ async def compose_job_outreach(
         else:
             values["status"] = "draft"
         info["review_reasons"] = _review_reasons({**row, **values, "job_info": info})
+        if subject_slot:
+            info["review_reasons"].insert(0, f"Replace {subject_slot} in the subject before sending.")
         if info["previous_contacts"]:
             info["review_reasons"].append(
                 "This recipient was previously contacted for an equivalent role. Review before sending again."
@@ -874,8 +911,8 @@ async def regenerate_job_outreach(
 
     subject = email.subject
     if info.get("requested_subject"):
-        subject = _personalize_subject(info["requested_subject"], profile_data)
-    if not subject or NAME_PLACEHOLDERS.search(subject):
+        subject = _personalize_subject(info["requested_subject"], profile_data, info)
+    if not subject or NAME_PLACEHOLDERS.search(subject) or unfilled_subject_slot(subject):
         subject = row.get("subject") or ""
 
     values: Dict[str, Any] = {"subject": subject, "body": email.body, "auto_send_authorized": False}
@@ -1019,6 +1056,9 @@ async def send_job_outreach(
             status.HTTP_422_UNPROCESSABLE_ENTITY,
             "Replace the name placeholder in the subject with your profile name.",
         )
+    slot = unfilled_subject_slot(subject)
+    if slot:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"Replace {slot} in the subject before sending.")
     if not resume_id:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Choose a resume from your Roles Resume library.")
 
