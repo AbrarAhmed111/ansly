@@ -103,6 +103,13 @@ export interface PageTextSource {
 
 export type OutreachSurface = 'popup' | 'page'
 
+/** Selected text sent with Ctrl+Shift+E: write from it now, then review or send (the user's setting). */
+export interface OutreachRequest {
+  text: string
+  nonce: number
+  mode: QuickOutreachMode
+}
+
 /**
  * Job Outreach: paste a job ad, Ansly writes the email and sends it. Shared by the toolbar popup and the
  * in-page card (bottom right); the run itself lives in the background, so both show the same state.
@@ -113,8 +120,8 @@ export function Outreach({ source, surface = 'popup', initialJobText, request }:
   surface?: OutreachSurface
   /** Fills an empty job ad box once (the job on the current page). */
   initialJobText?: string
-  /** Text the user selected and sent with Ctrl+Shift+E: write the email from it now (review before sending). */
-  request?: { text: string; nonce: number } | null
+  /** Text the user selected and sent with Ctrl+Shift+E: write the email from it now. */
+  request?: OutreachRequest | null
 }) {
   const [state, setState] = useState<QuickOutreachState | null>(null)
   const [draft, setDraft] = useState<{ jobText: string; notes: string } | null>(null)
@@ -157,7 +164,7 @@ export function Outreach({ source, surface = 'popup', initialJobText, request }:
       return
     }
     updateDraft({ jobText: text })
-    void start('review', text, draft.notes)
+    void start(request.mode, text, draft.notes)
   })
 
   if (!state || !draft) {

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Brand, Icon, LogoMark } from '@/components/brand'
-import { Outreach, type PageTextSource } from '@/components/outreach/Outreach'
+import { Outreach, type OutreachRequest, type PageTextSource } from '@/components/outreach/Outreach'
 import type { ExtractResult } from '@/lib/job/detect'
 import { quickOutreachItem, type QuickOutreachState } from '@/lib/outreach/quick'
 
@@ -34,7 +34,7 @@ export function OutreachCard({ open, showPill, bottom, extract, request, onOpen,
   /** Reads the detected job posting, if there is one. */
   extract: (() => ExtractResult) | null
   /** Selected text to write from right away (Ctrl+Shift+E / right-click). */
-  request?: { text: string; nonce: number } | null
+  request?: OutreachRequest | null
   onOpen: () => void
   onMinimize: () => void
   onDismiss: () => void

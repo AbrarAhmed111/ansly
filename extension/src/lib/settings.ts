@@ -28,6 +28,11 @@ export interface Settings {
   automaticSubmissionEnabled: boolean
   /** Show Job Outreach (paste a job ad, email the employer) in the toolbar popup. */
   quickOutreach: boolean
+  /**
+   * Ctrl+Shift+E on a selected job post: "review" stops at the email for the user to send; "send" sends it
+   * when Ansly is sure of the recipient, instructions and resume (otherwise it still stops for review).
+   */
+  outreachShortcutMode: 'review' | 'send'
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -44,6 +49,7 @@ export const DEFAULT_SETTINGS: Settings = {
   applicationAgentMode: 'normal',
   automaticSubmissionEnabled: false,
   quickOutreach: true,
+  outreachShortcutMode: 'review',
 }
 
 export const settingsItem = storage.defineItem<Settings>('sync:settings', {

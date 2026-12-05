@@ -417,12 +417,31 @@ export default function App() {
               <div className="row">
                 <span>
                   Email a selected job post
-                  <small>Select the post’s text on any page, then press this. You review the email before it’s sent.</small>
+                  <small>Select the post’s text on any page, then press this key.</small>
                 </span>
                 <button className="kbd" onClick={() => void browser.tabs.create({ url: extensionShortcutsUrl() })} title="Change the shortcut">
                   {outreachShortcut ?? 'Set a key'}
                 </button>
               </div>
+            )}
+            {settings.quickOutreach && (
+              <label className="row">
+                <span>
+                  After writing the email
+                  <small>
+                    {settings.outreachShortcutMode === 'send'
+                      ? 'Sends from your Gmail when Ansly is sure of the recipient, instructions and resume. Otherwise you review it first.'
+                      : 'You check the email and press Send.'}
+                  </small>
+                </span>
+                <select
+                  value={settings.outreachShortcutMode}
+                  onChange={(e) => void patch({ outreachShortcutMode: e.target.value as Settings['outreachShortcutMode'] })}
+                >
+                  <option value="review">Let me review</option>
+                  <option value="send">Send directly</option>
+                </select>
+              </label>
             )}
           </section>
 

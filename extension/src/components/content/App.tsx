@@ -22,6 +22,7 @@ import { LeadsCard, pagePosts, usePostSearch } from './LeadsCard'
 import { TailorCard } from './TailorCard'
 import { ApplyCard } from './ApplyCard'
 import { EMAIL_IN_TEXT, OutreachCard } from './OutreachCard'
+import type { OutreachRequest } from '@/components/outreach/Outreach'
 import { isActiveRun, type AgentRun } from '@/lib/agent/runner'
 import { LogoMark } from '@/components/brand'
 
@@ -251,8 +252,10 @@ export function App({ host, initialSettings, subscribe, openOutreach = null }: {
   const [outreachOpen, setOutreachOpen] = useState(Boolean(openOutreach) && window.top === window)
   const [outreachUsed, setOutreachUsed] = useState(Boolean(openOutreach) && window.top === window)
   // Selected text to start writing from (Ctrl+Shift+E / right-click); a new nonce starts a new email.
-  const [outreachRequest, setOutreachRequest] = useState<{ text: string; nonce: number } | null>(
-    openOutreach?.text ? { text: openOutreach.text, nonce: Date.now() } : null,
+  const [outreachRequest, setOutreachRequest] = useState<OutreachRequest | null>(
+    openOutreach?.text
+      ? { text: openOutreach.text, nonce: Date.now(), mode: initialSettings.outreachShortcutMode ?? 'review' }
+      : null,
   )
   const [outreachDismissed, setOutreachDismissed] = useState<Set<string>>(new Set())
   const [emailJobs, setEmailJobs] = useState<Record<string, boolean>>({})
@@ -434,7 +437,7 @@ export function App({ host, initialSettings, subscribe, openOutreach = null }: {
       if ((message as TabMessage)?.type === 'openOutreach') {
         if (window.top !== window) return
         const text = (message as Extract<TabMessage, { type: 'openOutreach' }>).text
-        if (text) setOutreachRequest({ text, nonce: Date.now() })
+        if (text) setOutreachRequest({ text, nonce: Date.now(), mode: settingsRef.current.outreachShortcutMode ?? 'review' })
         setOutreachOpen(true)
         setOutreachUsed(true)
         return { ok: true }
