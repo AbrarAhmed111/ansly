@@ -256,14 +256,17 @@ export function App({ host, initialSettings, subscribe, outreachInbox }: {
   // Job Outreach card (bottom right): opened from the popup, or from the pill on job posts that list an email.
   const [outreachOpen, setOutreachOpen] = useState(false)
   // Selected text to start writing from (Ctrl+Shift+E / right-click); a new nonce starts a new email.
+  // Presses not yet handed to the card. Handled ones are dropped, so reopening the card never replays them.
   const [outreachRequests, setOutreachRequests] = useState<OutreachRequest[]>([])
+  const outreachNonce = useRef(0)
   useEffect(() => {
     if (!outreachInbox || window.top !== window) return
     return outreachInbox.connect((text) => {
       // Appended, not replaced: quick presses must all reach the card (the extra ones queue).
       if (text) {
         const mode = settingsRef.current.outreachShortcutMode ?? 'review'
-        setOutreachRequests((list) => [...list.slice(-20), { text, nonce: (list.at(-1)?.nonce ?? 0) + 1, mode }])
+        const nonce = ++outreachNonce.current
+        setOutreachRequests((list) => [...list.slice(-20), { text, nonce, mode }])
       }
       setOutreachOpen(true)
     })
@@ -519,6 +522,7 @@ export function App({ host, initialSettings, subscribe, outreachInbox }: {
         bottom={topPill === null ? 20 : topPill + 44}
         extract={jobPage ? () => extractJob(document) : null}
         requests={outreachRequests}
+        onRequestsHandled={(last) => setOutreachRequests((list) => list.filter((r) => r.nonce > last))}
         onOpen={() => {
           setOutreachOpen(true)
         }}

@@ -118,7 +118,7 @@ export interface OutreachRequest {
  * Job Outreach: paste a job ad, Ansly writes the email and sends it. Shared by the toolbar popup and the
  * in-page card (bottom right); the run itself lives in the background, so both show the same state.
  */
-export function Outreach({ source, surface = 'popup', initialJobText, requests = [] }: {
+export function Outreach({ source, surface = 'popup', initialJobText, requests = [], onRequestsHandled }: {
   source: PageTextSource
   /** The popup draws its own card; the page card supplies the frame (header bar, close, minimize). */
   surface?: OutreachSurface
@@ -126,6 +126,8 @@ export function Outreach({ source, surface = 'popup', initialJobText, requests =
   initialJobText?: string
   /** Text the user selected and sent with Ctrl+Shift+E, oldest first: write from each (the extra ones queue). */
   requests?: OutreachRequest[]
+  /** Called once requests are taken, so the owner drops them (a remounted card must not send them again). */
+  onRequestsHandled?: (lastNonce: number) => void
 }) {
   const [state, setState] = useState<QuickOutreachState | null>(null)
   const [draft, setDraft] = useState<{ jobText: string; notes: string } | null>(null)
@@ -173,6 +175,7 @@ export function Outreach({ source, surface = 'popup', initialJobText, requests =
     const pending = requests.filter((r) => r.nonce > handled.current)
     if (!pending.length || !state || !draft) return
     handled.current = pending[pending.length - 1]!.nonce
+    onRequestsHandled?.(handled.current)
     setNotice(null)
     setError(null)
     let busy = holdsQueue(state)

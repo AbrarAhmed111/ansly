@@ -10,6 +10,7 @@ import {
   removeQueued,
   isStale,
   quickOutreachItem,
+  recoverOutreach,
   resetQuickOutreach,
   runQuickOutreach,
   sendReviewed,
@@ -260,6 +261,37 @@ describe('outreach queue', () => {
     expect(clock).toBeGreaterThanOrEqual(15_000)
     expect(deps.analyze).toHaveBeenCalledWith(expect.objectContaining({ job_text: OTHER }))
     expect(await outreachQueueItem.getValue()).toEqual([])
+  })
+
+  it('answers at once and runs the job (and the queue) in the background when it can', async () => {
+    const jobs: (() => Promise<void>)[] = []
+    const deps = api({ detach: (work) => void jobs.push(work) })
+    expect(await enqueueOutreach(deps, { jobText: AD, notes: '', mode: 'send' })).toEqual({ ok: true, queued: false })
+    expect((await quickOutreachItem.getValue()).phase).toBe('working')
+    expect(await enqueueOutreach(deps, { jobText: OTHER, notes: '', mode: 'send' })).toEqual({ ok: true, queued: true, position: 1 })
+    await jobs[0]!()
+    expect(deps.analyze).toHaveBeenCalledTimes(2)
+    expect(await outreachQueueItem.getValue()).toEqual([])
+  })
+
+  it('a worker restart puts a run cut off before sending back in front and carries on', async () => {
+    await quickOutreachItem.setValue({ phase: 'working', step: 1, mode: 'send', jobText: AD, notes: '', updatedAt: Date.now() })
+    await outreachQueueItem.setValue([{ id: 'b', jobText: OTHER, notes: '', mode: 'send', addedAt: 1 }])
+    const deps = api()
+    await recoverOutreach(deps)
+    expect(deps.analyze).toHaveBeenNthCalledWith(1, expect.objectContaining({ job_text: AD }))
+    expect(deps.analyze).toHaveBeenNthCalledWith(2, expect.objectContaining({ job_text: OTHER }))
+    expect(await outreachQueueItem.getValue()).toEqual([])
+  })
+
+  it('a worker restart during sending asks the user to check Gmail and holds the queue', async () => {
+    await quickOutreachItem.setValue({ phase: 'working', step: 2, mode: 'send', jobText: AD, notes: '', updatedAt: Date.now() })
+    await outreachQueueItem.setValue([{ id: 'b', jobText: OTHER, notes: '', mode: 'send', addedAt: 1 }])
+    const deps = api()
+    await recoverOutreach(deps)
+    expect((await quickOutreachItem.getValue()).phase).toBe('error')
+    expect(deps.analyze).not.toHaveBeenCalled()
+    expect(await outreachQueueItem.getValue()).toHaveLength(1)
   })
 
   it('removes a queued job', async () => {

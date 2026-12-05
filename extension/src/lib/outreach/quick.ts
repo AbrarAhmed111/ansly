@@ -265,6 +265,12 @@ export const outreachQueueItem = storage.defineItem<QueuedOutreach[]>('local:qui
 export interface OutreachQueueApi {
   loadQueue: () => Promise<QueuedOutreach[]>
   saveQueue: (queue: QueuedOutreach[]) => Promise<void>
+  /**
+   * Runs long work after the caller has its answer. The background passes one that keeps the worker alive:
+   * Chrome stops a worker whose single message takes over 5 minutes, which a queue of jobs easily does.
+   * Without it (tests) the work is awaited.
+   */
+  detach?: (work: () => Promise<void>) => void
 }
 
 /**
@@ -315,10 +321,56 @@ export async function enqueueOutreach(
     return { ok: true as const, queued: true as const, position: queue.length + 1 }
   })
   if (decision) return decision
-  const run = await runQuickOutreach(api, { ...input, jobText }, true)
-  if (!run.ok) return run
-  await drainQueue(api)
+  const work = async () => {
+    const run = await runQuickOutreach(api, { ...input, jobText }, true)
+    if (run.ok) await drainQueue(api)
+  }
+  if (api.detach) api.detach(work)
+  else await work()
   return { ok: true, queued: false }
+}
+
+/**
+ * The background worker just started. A run saved as in progress died with the previous worker (they live in
+ * its memory): one cut off before sending goes back to the front of the queue; one cut off while sending is
+ * shown to the user (it may have gone out). Then the queue carries on.
+ */
+export async function recoverOutreach(api: QuickOutreachApi & OutreachQueueApi): Promise<void> {
+  const now = api.now ?? Date.now
+  await serial(async () => {
+    const current = await api.load()
+    if (current.phase === 'working' && current.step < 2) {
+      const queue = await api.loadQueue()
+      if (!queue.some((item) => sameAd(item.jobText, current.jobText))) {
+        const item: QueuedOutreach = {
+          id: api.newId?.() ?? crypto.randomUUID(),
+          jobText: current.jobText,
+          notes: current.notes,
+          mode: current.mode,
+          addedAt: now(),
+        }
+        await api.saveQueue([item, ...queue])
+      }
+      await api.save(IDLE)
+    } else if (current.phase === 'working') {
+      await api.save({
+        phase: 'error',
+        jobText: current.jobText,
+        notes: current.notes,
+        mode: current.mode,
+        message: 'Ansly was interrupted while sending. Check your Gmail Sent folder before trying again.',
+        updatedAt: now(),
+      })
+    } else if (current.phase === 'review' && current.sending) {
+      await api.save({
+        ...current,
+        sending: false,
+        error: 'Ansly was interrupted while sending. Check your Gmail Sent folder before sending again.',
+        updatedAt: now(),
+      })
+    }
+  })
+  await drainQueue(api)
 }
 
 let draining = false

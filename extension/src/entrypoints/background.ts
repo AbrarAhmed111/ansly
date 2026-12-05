@@ -19,6 +19,7 @@ import {
   quickOutreachItem,
   outreachQueueItem,
   drainQueue,
+  recoverOutreach,
   enqueueOutreach,
   removeQueued,
   resetQuickOutreach,
@@ -154,6 +155,7 @@ const quickOutreach: QuickOutreachApi & OutreachQueueApi = {
   load: () => quickOutreachItem.getValue(),
   loadQueue: () => outreachQueueItem.getValue(),
   saveQueue: (queue) => outreachQueueItem.setValue(queue),
+  detach: (work) => void whileAlive(work, { ping: () => browser.runtime.getPlatformInfo() }),
   async notify(title, message) {
     // Only when the popup is closed: an open popup already shows the result.
     try {
@@ -266,13 +268,13 @@ const handlers: Handlers = {
     apiRequest(deps, 'POST', `/api/v1/applications/${encodeURIComponent(id)}/outcome`, request),
   async quickOutreachStart(payload) {
     const run = await runQuickOutreach(quickOutreach, payload)
-    if (run.ok) await drainQueue(quickOutreach)
+    if (run.ok) quickOutreach.detach?.(() => drainQueue(quickOutreach))
     return run.ok ? ok(run.state) : outreachFailure(run.message)
   },
   async quickOutreachSend(payload) {
     const run = await sendReviewed(quickOutreach, payload)
     // Sent: the next queued job starts after a short pause on the sent screen (the caller doesn't wait for it).
-    if (run.ok) void whileAlive(() => drainQueue(quickOutreach), { ping: () => browser.runtime.getPlatformInfo() })
+    if (run.ok) quickOutreach.detach?.(() => drainQueue(quickOutreach))
     return run.ok ? ok(run.state) : outreachFailure(run.message)
   },
   async quickOutreachReset() {
@@ -282,7 +284,7 @@ const handlers: Handlers = {
       await quickOutreachItem.setValue({ phase: 'idle' })
     }
     // Discarded, or done with the sent email: the next queued job starts (the caller doesn't wait for it).
-    void whileAlive(() => drainQueue(quickOutreach), { ping: () => browser.runtime.getPlatformInfo() })
+    quickOutreach.detach?.(() => drainQueue(quickOutreach))
     return ok(null)
   },
   async quickOutreachEnqueue(payload) {
@@ -327,6 +329,8 @@ const handlers: Handlers = {
 }
 
 export default defineBackground(() => {
+  // Job Outreach runs live in the worker's memory: resume the queue a previous worker left behind.
+  quickOutreach.detach?.(() => recoverOutreach(quickOutreach))
   settingsItem.watch(async () => {
     const settings = await getSettings()
     const tabs = await browser.tabs.query({})

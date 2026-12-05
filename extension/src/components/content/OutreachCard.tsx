@@ -26,7 +26,7 @@ function jobAdText(extract: (() => ExtractResult) | null): string {
  * Job Outreach at the bottom right of the page, next to Apply with Ansly and Tailor resume. A pill on job posts
  * that list an email address; the popup's Job Outreach button opens the card directly.
  */
-export function OutreachCard({ open, showPill, emailJob = false, bottom, extract, requests, onOpen, onMinimize, onDismiss }: {
+export function OutreachCard({ open, showPill, emailJob = false, bottom, extract, requests, onRequestsHandled, onOpen, onMinimize, onDismiss }: {
   open: boolean
   showPill: boolean
   /** The job post on this page lists an email address: the pill invites emailing the employer. */
@@ -37,6 +37,7 @@ export function OutreachCard({ open, showPill, emailJob = false, bottom, extract
   extract: (() => ExtractResult) | null
   /** Selected text to write from right away (Ctrl+Shift+E / right-click). */
   requests?: OutreachRequest[]
+  onRequestsHandled?: (lastNonce: number) => void
   onOpen: () => void
   onMinimize: () => void
   onDismiss: () => void
@@ -123,7 +124,7 @@ export function OutreachCard({ open, showPill, emailJob = false, bottom, extract
         </button>
       </div>
       <div className="body">
-        <Outreach source={source} surface="page" initialJobText={initialJobText} requests={requests} />
+        <Outreach source={source} surface="page" initialJobText={initialJobText} requests={requests} onRequestsHandled={onRequestsHandled} />
       </div>
     </div>
   )
