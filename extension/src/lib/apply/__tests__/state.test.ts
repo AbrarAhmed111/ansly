@@ -9,8 +9,6 @@ describe('Apply Agent state machine', () => {
   it('allows normal recovery transitions', () => {
     expect(canTransitionApplicationStatus('awaiting_authorization', 'authorized')).toBe(true)
     expect(canTransitionApplicationStatus('authorized', 'analyzing_job')).toBe(true)
-    expect(canTransitionApplicationStatus('inspecting_application', 'captcha_paused')).toBe(true)
-    expect(canTransitionApplicationStatus('captcha_paused', 'inspecting_application')).toBe(true)
   })
 
   it('rejects terminal transitions and invalid jumps', () => {

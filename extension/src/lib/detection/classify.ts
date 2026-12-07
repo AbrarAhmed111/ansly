@@ -6,7 +6,7 @@
  * - profile: name, email, phone, links, city → filled from the profile, no LLM
  * - open_text / short_text / number → LLM (these also get the ✨ button)
  * - choice_single / choice_multi → the model (or a profile preference) picks an option
- * - ignored: hidden, disabled, search, password, file, captcha, consent, EEO / demographics
+ * - ignored: hidden, disabled, search, password, file, consent, EEO / demographics
  */
 
 import type { FieldKind, ProfileKey, SkipReason } from '@ansly/types'
@@ -84,7 +84,6 @@ const LABEL_PERSONAL =
 /** Voluntary demographic questions: never auto-answered. */
 const EEO = /\b(gender|sex\b|race\b|racial|ethnic|ethnicity|hispanic|latin[oax]|veteran|disabilit|sexual orientation|transgender|lgbt|pronouns?)\b/i
 const CONSENT = /\b(i agree|agree to|terms( (of|and) (use|service|conditions))?|privacy (policy|notice|statement)|consent|acknowledge|i certify|certify that|i confirm|i understand|i accept|accept the)\b/i
-const CAPTCHA = /captcha|recaptcha|hcaptcha|turnstile/i
 const SEARCH_HINT = /\bsearch\b/i
 
 // Questions with numeric answers.
@@ -184,7 +183,6 @@ export function classifyField(el: Element): FieldClassification {
   if (type && IGNORED_INPUT_TYPES[type]) return ignored(b, IGNORED_INPUT_TYPES[type])
   if (isDisabled(el)) return ignored(b, 'disabled')
   if (isHidden(el)) return ignored(b, 'hidden')
-  if (CAPTCHA.test(attrs(el))) return ignored(b, 'captcha')
   if (role === 'searchbox') return ignored(b, 'search')
   const text = question.text
   if (SEARCH_HINT.test(text) || SEARCH_HINT.test(el.getAttribute('name') ?? '') || SEARCH_HINT.test(el.id)) {

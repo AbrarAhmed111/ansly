@@ -16,7 +16,7 @@ export type FieldKind =
   | 'choice_multi'
   /** Years of experience, salary. */
   | 'number'
-  /** Search, password, file upload, captcha, EEO, consent, hidden. */
+  /** Search, password, file upload, EEO, consent, hidden. */
   | 'ignored'
 
 /** Profile values the extension fills directly. */
@@ -49,7 +49,6 @@ export type SkipReason =
   | 'search'
   | 'password'
   | 'file'
-  | 'captcha'
   | 'eeo'
   | 'consent'
   | 'personal'

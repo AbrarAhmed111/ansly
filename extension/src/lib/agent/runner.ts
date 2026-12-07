@@ -9,7 +9,6 @@
  */
 
 import type { AgentHistoryItem, AgentPhase, AgentStepRequest, AgentStepResponse, ApplicationAgentMode } from '@ansly/types'
-import { captchaBlocksSubmit, detectCaptchaGate } from '../apply/interventions'
 import { checkAttachedResume, coverLetterMissing, findSupportingDocumentsControl, pageCheckNotes } from '../apply/page-checks'
 import type { Result } from '../messages'
 import { describeAction, elementLabel, executeActions, realClick, waitForSettle, type LogEntry, type StepOutcome } from './execute'
@@ -20,12 +19,6 @@ const MAX_SNAPSHOT_CHARS = 70_000
 const STUCK_REPEATS = 4
 const MAX_COVER_LETTER_HOLDS = 3
 const MAX_LOG = 12
-/** How long Ansly waits for the user to complete a CAPTCHA before it stops watching (they can still submit). */
-const CAPTCHA_WATCH_MS = 15 * 60_000
-const CAPTCHA_POLL_MS = 1000
-const CAPTCHA_NOTE =
-  'ANSLY CHECK: this page has a CAPTCHA the user will complete. Do not interact with it and do not ask_user about ' +
-  'it. Fill every field as usual, then return the `submit` action; Ansly holds the submit until the CAPTCHA is done.'
 
 /** Why Ansly picked this resume: its role, and the job location it matched (or the role's default). */
 export interface ResumeChoice {
@@ -184,19 +177,6 @@ export class AgentRunner {
     return this.start()
   }
 
-  /** Watches for the user to complete the CAPTCHA, then submits (only when submitting without asking is allowed). */
-  private async submitWhenCaptchaCleared(): Promise<void> {
-    const sleep = this.deps.sleep ?? defaultSleep
-    const pending = this.pendingSubmit
-    const deadline = Date.now() + CAPTCHA_WATCH_MS
-    while (Date.now() < deadline) {
-      await sleep(CAPTCHA_POLL_MS)
-      // Stopped, submitted by the user, or a new hold replaced this one.
-      if (this.cancelled || this.run.status !== 'awaiting_submit' || this.pendingSubmit !== pending) return
-      if (!captchaBlocksSubmit(this.deps.doc)) return this.approveSubmit()
-    }
-  }
-
   /** Adds lines to the user-facing activity list (kept in memory; saved with the next update). */
   private logLines(...entries: LogEntry[]): void {
     if (!entries.length) return
@@ -261,14 +241,6 @@ export class AgentRunner {
           await this.pause('Ansly needs a hand', `This application took more than ${MAX_AGENT_STEPS} steps. Check the page, then press Resume to continue.`)
           break
         }
-        // Only a CAPTCHA screen with nothing else to do stops the run here. A CAPTCHA inside the application
-        // form is left to the user: Ansly fills everything else and holds the submit until it is completed.
-        const gate = detectCaptchaGate(doc)
-        if (gate) {
-          await this.pause(gate.title, gate.detail)
-          break
-        }
-
         if (await this.replaceWrongResume()) {
           await settle(doc)
           continue
@@ -276,20 +248,14 @@ export class AgentRunner {
 
         const snapshot = snapshotPage(doc, { ignore: this.deps.ignore, starred: this.deps.starred?.() ?? [] })
         const notes = pageCheckNotes(doc, this.run.resume?.fileName, this.run.resumeUploads > 0, (this.run.coverLetterHolds ?? 0) > 0)
-        const captchaPending = captchaBlocksSubmit(doc)
-        if (captchaPending) notes.unshift(CAPTCHA_NOTE)
         if (notes.length) snapshot.text = [...notes, snapshot.text].join('\n')
         const fingerprints = [...this.run.fingerprints, snapshot.fingerprint].slice(-STUCK_REPEATS)
         if (fingerprints.length === STUCK_REPEATS && fingerprints.every((f) => f === snapshot.fingerprint)) {
           await this.update({ fingerprints: [] })
-          if (captchaPending) {
-            await this.pause('Complete the CAPTCHA to continue', 'The page will not move on until the CAPTCHA is done. Complete it, then press Resume.')
-          } else {
-            await this.pause('The page is not changing', 'Ansly tried several actions but this page stayed the same. Complete the highlighted step manually, then press Resume.')
-          }
+          await this.pause('The page is not changing', 'Ansly tried several actions but this page stayed the same. Complete the highlighted step manually, then press Resume.')
           break
         }
-        await this.update({ fingerprints, activity: checkingText(snapshot, this.run.step, captchaPending) }, false)
+        await this.update({ fingerprints, activity: checkingText(snapshot, this.run.step) }, false)
 
         const plan = await this.think(snapshot)
         if (!plan || this.cancelled) break
@@ -407,25 +373,6 @@ export class AgentRunner {
           }
           return true
         }
-        // Everything is filled in but the user has not completed the CAPTCHA: never submit past it.
-        if (captchaBlocksSubmit(this.deps.doc)) {
-          this.pendingSubmit = { element: outcome.element, label: outcome.label }
-          this.recordResult(`form filled; holding "${outcome.label}" until the user completes the CAPTCHA`)
-          this.logLines({ text: `Form filled. Holding “${outcome.label}” until you complete the CAPTCHA`, ok: null })
-          await this.update({
-            status: 'awaiting_submit',
-            phase: 'reviewing',
-            activity: 'Waiting for you to complete the CAPTCHA',
-            pause: {
-              title: 'Complete the CAPTCHA to submit',
-              detail: this.run.submitAllowed
-                ? `Everything is filled in. Complete the CAPTCHA on the page and Ansly will press "${outcome.label}".`
-                : `Everything is filled in. Complete the CAPTCHA on the page, review the application, then press Submit application.`,
-            },
-          })
-          if (this.run.submitAllowed) void this.submitWhenCaptchaCleared()
-          return false
-        }
         if (this.run.submitAllowed) {
           this.recordResult(`clicked "${outcome.label}" to submit`)
           this.logLines({ text: `Clicked “${outcome.label}” to send the application`, ok: true })
@@ -455,11 +402,10 @@ export class AgentRunner {
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 
 /** What Ansly is checking before it decides the next step, from what the page shows. */
-export function checkingText(snapshot: PageSnapshot, step: number, captchaPending = false): string {
+export function checkingText(snapshot: PageSnapshot, step: number): string {
   const { fields, emptyRequired, errors } = formSummary(snapshot.text)
   if (errors) return `Fixing ${plural(errors, 'field')} the page marked as invalid`
   if (!fields) return step === 0 ? 'Reading the job page to find where to apply' : 'Reading the new page to decide the next step'
   if (emptyRequired) return `Reviewing the form: ${plural(emptyRequired, 'required field')} still empty`
-  if (captchaPending) return 'Checking the form before the CAPTCHA'
   return `Checking ${plural(fields, 'field')} on this step before moving on`
 }

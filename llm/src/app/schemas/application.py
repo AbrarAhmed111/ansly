@@ -20,7 +20,7 @@ ApplicationStatus = Literal[
     "email_route_check", "email_drafting", "email_sending", "email_sent",
     "matching_resume", "inspecting_application", "filling_application",
     "uploading_resume", "generating_cover_letter", "answering_questions",
-    "navigating_steps", "human_intervention", "captcha_paused",
+    "navigating_steps", "human_intervention",
     "ready_to_submit", "submitting", "verifying_submission",
     "submitted", "failed", "cancelled",
 ]

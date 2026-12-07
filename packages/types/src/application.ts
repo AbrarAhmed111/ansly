@@ -19,7 +19,6 @@ export type ApplicationRunStatus =
   | 'answering_questions'
   | 'navigating_steps'
   | 'human_intervention'
-  | 'captcha_paused'
   | 'ready_to_submit'
   | 'submitting'
   | 'verifying_submission'

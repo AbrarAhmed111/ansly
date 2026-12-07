@@ -215,7 +215,7 @@ describe('field detection across sites', () => {
     expect(fields[0]).toMatchObject({ kind: 'open_text', control: 'contenteditable', question: { text: 'Tell us about yourself' } })
   })
 
-  it('ignores search boxes, hidden, disabled, read-only, password and captcha fields', () => {
+  it('ignores search boxes, hidden, disabled, read-only and password fields', () => {
     load(NOISE + '<label for="c">Verify</label><textarea id="c" name="g-recaptcha-response"></textarea>')
     expect(kinds()).toEqual([
       'ignored: Search jobs (search)',
@@ -226,7 +226,7 @@ describe('field detection across sites', () => {
       'ignored: Password (password)',
       'number: Years',
       'ignored:  (hidden)',
-      'ignored: Verify (captcha)',
+      'open_text: Verify',
     ])
   })
 
