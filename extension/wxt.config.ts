@@ -72,6 +72,10 @@ export default defineConfig({
         suggested_key: { default: 'Ctrl+Shift+E', mac: 'Command+Shift+E' },
         description: 'Email the employer from the selected job post',
       },
+      'start-apply-agent': {
+        suggested_key: { default: 'Alt+Shift+J', mac: 'Alt+Shift+J' },
+        description: 'Start the Ansly Apply Agent on this page',
+      },
     },
   }),
 })

@@ -74,6 +74,7 @@ export default function App() {
   const [settings, setSettings] = useState<Settings | null>(null)
   const [shortcut, setShortcut] = useState<string | null>(null)
   const [outreachShortcut, setOutreachShortcut] = useState<string | null>(null)
+  const [applyShortcut, setApplyShortcut] = useState<string | null>(null)
   const [status, setStatus] = useState<ExtensionStatus | null>(null)
   const [showStatus, setShowStatus] = useState(false)
   const [diagnosticsNote, setDiagnosticsNote] = useState<string | null>(null)
@@ -98,6 +99,7 @@ export default function App() {
     void browser.commands.getAll().then((commands) => {
       setShortcut(commands.find((c) => c.name === 'generate-answer')?.shortcut || null)
       setOutreachShortcut(commands.find((c) => c.name === 'outreach-selection')?.shortcut || null)
+      setApplyShortcut(commands.find((c) => c.name === 'start-apply-agent')?.shortcut || null)
     })
     void browser.tabs.query({ active: true, currentWindow: true }).then(([tab]) => setActiveTabUrl(tab?.url ?? ''))
   }, [])
@@ -373,6 +375,12 @@ export default function App() {
           )}
           <div className="actions">
             <button className="btn primary" onClick={() => void startApplyAgent()}>Apply with Ansly</button>
+          </div>
+          <div className="shortcut-hint">
+            <span>Start instantly</span>
+            <button className="kbd" onClick={() => void browser.tabs.create({ url: extensionShortcutsUrl() })} title="Change the Apply Agent shortcut">
+              {applyShortcut ?? 'Set shortcut'}
+            </button>
           </div>
         </section>
       )}

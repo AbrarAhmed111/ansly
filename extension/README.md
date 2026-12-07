@@ -141,6 +141,9 @@ scans the page once). Change it at `chrome://extensions/shortcuts` in Chrome or
 `edge://extensions/shortcuts` in Edge. Inside the popover, `Ctrl+Enter` fills
 and `Esc` closes.
 
+`Alt+Shift+J` starts the Apply Agent on the current page. Its shortcut is shown
+in the popup's Apply Agent card and can be changed from there.
+
 Right-click any text field → **Answer with Ansly** works even when detection
 missed it. Missed fields are worth a fixture: turn on **Detection debug** in the
 popup, then **Copy diagnostics** (structure only, never values).

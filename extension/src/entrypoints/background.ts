@@ -365,10 +365,11 @@ export default defineBackground(() => {
   // Keyboard shortcut: ask the active tab to open Ansly for the focused field.
   // On a site that isn't enabled, the shortcut is a one-time "Scan this page" (activeTab).
   browser.commands.onCommand.addListener(async (command) => {
-    if (command !== 'generate-answer' && command !== 'outreach-selection') return
+    if (command !== 'generate-answer' && command !== 'outreach-selection' && command !== 'start-apply-agent') return
     const [tab] = await browser.tabs.query({ active: true, currentWindow: true })
     if (tab?.id == null) return
     if (command === 'outreach-selection') await outreachFromSelection(tab.id)
+    else if (command === 'start-apply-agent') await sendToTab(tab.id, { ansly: true, type: 'startApplyAgent' }, 0)
     else await sendToTab(tab.id, { ansly: true, type: 'shortcut' })
   })
 

@@ -388,4 +388,28 @@ ${OUTREACH_CSS}
   background: rgb(var(--a-fg)); color: rgb(var(--a-surface)); font-size: 13px; font-weight: 500; box-shadow: var(--a-shadow);
   animation: pop-in .2s cubic-bezier(.32,.72,0,1);
 }
+
+/* Consistent finish across answers, tailoring, Apply Agent, leads and outreach. */
+:where(button, a, input, textarea, select):focus-visible { outline: none; box-shadow: 0 0 0 3px rgb(var(--a-accent) / .24); }
+:where(button, input, textarea, select) { accent-color: rgb(var(--a-accent)); }
+.panel, .tailor-card, .outreach-card {
+  max-height: min(680px, calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
+  border-radius: 16px;
+}
+.panel .header, .tailor-card .header, .outreach-card .header { min-height: 50px; }
+.panel .body, .tailor-card .body, .outreach-card .body { overscroll-behavior: contain; }
+.panel .footer, .tailor-card .footer, .outreach-card .footer { padding-bottom: max(12px, env(safe-area-inset-bottom)); }
+.btn, .chip-btn, .icon-btn, .link-plain { -webkit-tap-highlight-color: transparent; }
+.btn { min-height: 36px; }
+.icon-btn { width: 32px; height: 32px; }
+.card, .notice, .agent-callout, .missing { transition: border-color .16s ease, background-color .16s ease; }
+.pill, .tailor-card, .panel, .outreach-card { animation-duration: .16s; }
+.tailor-card .body, .panel .body, .outreach-card .body { scrollbar-gutter: stable; }
+@media (max-width: 520px) {
+  .panel, .tailor-card, .outreach-card { right: 8px; bottom: max(8px, env(safe-area-inset-bottom)); width: calc(100vw - 16px); max-height: calc(100dvh - 16px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); border-radius: 14px; }
+  .pill, .apply-pill-wrap, .tailor-pill-wrap, .outreach-pill-wrap { right: 12px; bottom: max(12px, env(safe-area-inset-bottom)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+}
 `

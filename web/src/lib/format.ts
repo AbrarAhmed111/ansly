@@ -1,6 +1,10 @@
 /** A readable message from anything thrown. */
 export function errorMessage(err: unknown): string {
-  return err instanceof Error ? err.message : String(err)
+  const message = err instanceof Error ? err.message : String(err)
+  if (/^(failed to fetch|networkerror when attempting to fetch resource\.?|load failed|network request failed)$/i.test(message.trim())) {
+    return 'Network unavailable. Check your internet connection and try again.'
+  }
+  return message
 }
 
 /** "1 item", "3 items". */

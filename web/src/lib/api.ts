@@ -88,7 +88,7 @@ async function request<T>(method: Method, path: string, body?: unknown): Promise
       body: body === undefined ? undefined : JSON.stringify(body),
     })
   } catch {
-    throw new ApiError('Could not reach the Ansly API. Check that it is running and try again.', 0)
+    throw new ApiError('Network unavailable. Check your internet connection and try again.', 0)
   }
   if (!res.ok) {
     let detail =
