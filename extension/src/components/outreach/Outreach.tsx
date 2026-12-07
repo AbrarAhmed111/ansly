@@ -160,16 +160,6 @@ export function Outreach({ source, surface = 'popup', initialJobText, requests =
     }
   }, [])
 
-  // With a queue, a sent email is replaced at once by the next job: say what was sent.
-  const lastSent = useRef<string | null>(null)
-  useEffect(() => {
-    if (state?.phase === 'sent') lastSent.current = state.result.recipient_email ?? 'the employer'
-    else if (state?.phase === 'working' && lastSent.current) {
-      setNotice(`Sent to ${lastSent.current}. Now writing the next job in your queue.`)
-      lastSent.current = null
-    } else if (state?.phase === 'idle') lastSent.current = null
-  }, [state])
-
   // Selections sent with the shortcut: write the first at once; the rest (or all, when busy) wait in the queue.
   useEffect(() => {
     const pending = requests.filter((r) => r.nonce > handled.current)
@@ -183,7 +173,6 @@ export function Outreach({ source, surface = 'popup', initialJobText, requests =
       const text = request.text.slice(0, MAX_JOB_TEXT)
       const queued = busy
       if (!queued) {
-        lastSent.current = null
         const invalid = validateJobText(text)
         updateDraft({ jobText: text })
         if (invalid) {
@@ -221,7 +210,6 @@ export function Outreach({ source, surface = 'popup', initialJobText, requests =
     if (invalid) return setError(invalid)
     setError(null)
     setNotice(null)
-    lastSent.current = null
     // Show progress at once; the background confirms it through storage.
     setState({ phase: 'working', step: 0, mode, jobText, notes, updatedAt: Date.now() })
     const result = await send('quickOutreachStart', { jobText, notes, mode })
@@ -307,10 +295,10 @@ export function Outreach({ source, surface = 'popup', initialJobText, requests =
       )}
 
       {state.phase === 'sent' && !stale && (
-        <Sent result={state.result} sentAt={state.updatedAt} now={now} queued={queue.length} onNext={() => void reset(false)} />
+        <Sent result={state.result} sentAt={state.updatedAt} queued={queue.length} onNext={() => void reset(false)} />
       )}
 
-      <UpNext state={state} surface={surface} onSkip={() => void reset(false)} />
+      <UpNext state={state} queue={queue} now={now} surface={surface} onSkip={() => void reset(false)} />
     </section>
   )
 }
@@ -785,11 +773,10 @@ function useOutreachQueue(): QueuedOutreach[] {
   return queue
 }
 
-function Sent({ result, sentAt, now, queued, onNext }: {
+function Sent({ result, sentAt, queued, onNext }: {
   result: JobOutreachResponse
   sentAt: number
-  now: number
-  /** Jobs waiting: the next one starts by itself after SENT_PAUSE_MS. */
+  /** Jobs waiting: the next one starts by itself after SENT_PAUSE_MS (the countdown is in "Up next"). */
   queued: number
   onNext: () => void
 }) {
@@ -827,16 +814,6 @@ function Sent({ result, sentAt, now, queued, onNext }: {
           {queued ? 'Start next now' : 'Email another job'}
         </button>
       </div>
-      {queued > 0 && (
-        <div className="ox-autonext" role="status">
-          <span>
-            Next job starts in {Math.max(1, Math.ceil((sentAt + SENT_PAUSE_MS - now) / 1000))}s
-          </span>
-          <span className="ox-autonext-bar" aria-hidden="true">
-            <span style={{ width: `${Math.min(100, Math.max(0, ((now - sentAt) / SENT_PAUSE_MS) * 100))}%` }} />
-          </span>
-        </div>
-      )}
     </>
   )
 }
@@ -859,8 +836,13 @@ function Alert({ tone, message, gmail }: { tone: 'danger' | 'warning'; message: 
 }
 
 /** Jobs waiting behind the email in progress (queued with the shortcut). */
-function UpNext({ state, surface, onSkip }: { state: QuickOutreachState; surface: OutreachSurface; onSkip: () => void }) {
-  const queue = useOutreachQueue()
+function UpNext({ state, queue, now, surface, onSkip }: {
+  state: QuickOutreachState
+  queue: QueuedOutreach[]
+  now: number
+  surface: OutreachSurface
+  onSkip: () => void
+}) {
   if (!queue.length) return null
   const firstLine = (text: string) => text.split('\n').find((line) => line.trim())?.trim() ?? 'Job post'
   const waitingFor =
@@ -871,6 +853,7 @@ function UpNext({ state, surface, onSkip }: { state: QuickOutreachState; surface
         : state.phase === 'working'
           ? 'The next one starts when this one is done.'
           : 'Starting the next one…'
+  const countdown = state.phase === 'sent' ? Math.ceil((state.updatedAt + SENT_PAUSE_MS - now) / 1000) : 0
   return (
     <div className={`ox-queue ox-queue-${surface}`} aria-label="Up next">
       <div className="ox-queue-head">
@@ -885,7 +868,10 @@ function UpNext({ state, surface, onSkip }: { state: QuickOutreachState; surface
         {queue.slice(0, 4).map((item, index) => (
           <li key={item.id}>
             <span className="ox-queue-n num">{index + 1}</span>
-            <span className="truncate" title={firstLine(item.jobText)}>{firstLine(item.jobText)}</span>
+            <span className="ox-queue-text">
+              <span className="truncate" title={firstLine(item.jobText)}>{firstLine(item.jobText)}</span>
+              <QueueRecipient jobText={item.jobText} />
+            </span>
             {item.mode === 'send' && <span className="ox-queue-tag" title="Sends directly when Ansly is sure">Auto-send</span>}
             <button
               type="button"
@@ -900,7 +886,27 @@ function UpNext({ state, surface, onSkip }: { state: QuickOutreachState; surface
         ))}
         {queue.length > 4 && <li className="muted">and {queue.length - 4} more</li>}
       </ol>
-      <p className="ox-fine">{waitingFor}</p>
+      {countdown > 0 ? (
+        <div className="ox-autonext" role="status">
+          <span>Next job starts in <span className="num">{countdown}s</span></span>
+          <span className="ox-autonext-bar" aria-hidden="true">
+            <span style={{ width: `${Math.min(100, Math.max(0, ((now - (state.phase === 'sent' ? state.updatedAt : now)) / SENT_PAUSE_MS) * 100))}%` }} />
+          </span>
+        </div>
+      ) : (
+        <p className="ox-fine">{waitingFor}</p>
+      )}
     </div>
+  )
+}
+
+/** Who a queued job will email (read from the ad), so a job without an address stands out before its turn. */
+function QueueRecipient({ jobText }: { jobText: string }) {
+  const [first, ...rest] = addressesIn(jobText)
+  if (!first) return <span className="ox-queue-to t-warn">No email address in this post</span>
+  return (
+    <span className="ox-queue-to truncate" title={[first, ...rest].join(', ')}>
+      to {first}{rest.length ? ` +${rest.length}` : ''}
+    </span>
   )
 }

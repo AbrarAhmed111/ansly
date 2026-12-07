@@ -78,16 +78,24 @@ export function OutreachCard({ open, showPill, emailJob = false, bottom, extract
   if (!open) {
     const working = run?.phase === 'working'
     const review = run?.phase === 'review'
-    if (!showPill && !working && !review) return null
+    // Just sent, with more jobs waiting: the next one starts in a few seconds.
+    const sentNext = run?.phase === 'sent' && queued > 0
+    if (!showPill && !working && !review && !sentNext) return null
     const label = working
       ? 'Writing email…'
       : review
         ? (run.sending ? 'Sending…' : 'Review email')
-        : emailJob ? 'Email employer' : 'Job Outreach'
+        : sentNext ? 'Email sent' : emailJob ? 'Email employer' : 'Job Outreach'
     return (
       <div className="outreach-pill-wrap" style={{ bottom }}>
         <button className={`pill outreach-pill${review ? ' needs-you' : ''}`} onClick={onOpen} aria-label={`Job Outreach: ${label}`}>
-          {working || (review && run.sending) ? <span className="spinner tiny" aria-hidden="true" /> : <LogoMark size={16} />}
+          {working || (review && run.sending) ? (
+            <span className="spinner tiny" aria-hidden="true" />
+          ) : sentNext ? (
+            <span className="pill-sent" aria-hidden="true"><Icon name="check" size={12} /></span>
+          ) : (
+            <LogoMark size={16} />
+          )}
           <span className="pill-brand">{label}</span>
           {queued > 0 && <span className="pill-queue" title={`${queued} more in the queue`}>+{queued}</span>}
           {review && !run.sending && <span className="pill-badge" aria-hidden="true" />}

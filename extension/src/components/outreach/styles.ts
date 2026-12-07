@@ -221,7 +221,10 @@ export const OUTREACH_CSS = `
 
 /* Sent */
 .ox .ox-sent { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px 0 2px; text-align: center; }
-.ox .ox-autonext { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: rgb(var(--a-muted)); text-align: center; }
+.ox .ox-autonext { display: flex; flex-direction: column; gap: 6px; margin-top: 2px; font-size: 11.5px; color: rgb(var(--a-muted)); }
+.ox .ox-queue-text { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.3; padding: 3px 0; }
+.ox .ox-queue-to { font-size: 11px; color: rgb(var(--a-subtle)); }
+.ox .ox-queue-to.t-warn { color: rgb(var(--a-warning)); }
 .ox .ox-autonext-bar { height: 3px; border-radius: 999px; background: rgb(var(--a-border)); overflow: hidden; }
 .ox .ox-autonext-bar > span { display: block; height: 100%; background: rgb(var(--a-accent)); transition: width 1s linear; }
 .ox .ox-sent strong { font-size: 15px; letter-spacing: -0.01em; }
