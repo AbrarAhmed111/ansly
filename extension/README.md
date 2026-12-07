@@ -109,8 +109,8 @@ handlers (`lib/agent/execute.ts`), waits for the page to settle, and repeats
 - **Job boards:** on Indeed, the selected job's verified apply control is marked
   ★ for the agent, and the agent is told never to type into search or filter
   fields.
-- **Human in the loop:** CAPTCHA, logins, passwords, verification codes and
-  facts missing from your profile pause the run; answer in the card (your answer
+- **Human in the loop:** logins, passwords, verification codes and facts missing
+  from your profile pause the run; answer in the card (your answer
   becomes a note for the rest of the run) or fix the page, then **Resume**. The
   final submit always needs your approval in the card unless **Allow automatic
   final submission** is on in the popup. Pause/Stop are always available.
