@@ -14,6 +14,7 @@ import {
   RICH_EDITOR,
   WORKDAY,
   WORKDAY_WIDGETS,
+  WORKABLE,
 } from './fixtures'
 
 function load(html: string) {
@@ -109,7 +110,7 @@ describe('field detection across sites', () => {
       'number: Years of experience with TypeScript',
       'short_text: What is your notice period?',
       'choice_multi: Which of these have you used in production? (React/Vue/Python)',
-      'ignored: Gender (eeo)',
+      'choice_single: Gender (Male/Female)',
       'ignored: Veteran Status (eeo)',
       'ignored: I agree to the privacy policy (consent)',
       'ignored: Resume/CV (file)',
@@ -191,13 +192,22 @@ describe('field detection across sites', () => {
     expect(kinds()).toEqual([
       'open_text: Please describe why you are interested in this position',
       'ignored: Address Line 1 (personal)',
-      'ignored: Date of Birth (input-type)',
+      'profile: Date of Birth (date_of_birth)',
     ])
     load(WORKDAY_WIDGETS)
     expect(kinds()).toEqual([
       'choice_single: Are you legally authorized to work in this country? (Yes/No)',
       'choice_single: How did you hear about us? (LinkedIn/Referral)',
       'open_text: Tell us about yourself',
+    ])
+  })
+
+  it('Workable: pressed button choices, date of birth and gender profile fields', () => {
+    load(WORKABLE)
+    expect(kinds()).toEqual([
+      'choice_single: Are you legally authorized to work in the United States? (Yes/No)',
+      'profile: Date of birth (date_of_birth)',
+      'choice_single: Gender',
     ])
   })
 

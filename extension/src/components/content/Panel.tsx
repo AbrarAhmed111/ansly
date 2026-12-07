@@ -30,7 +30,7 @@ export interface Row {
 const GENERATE_CHUNK = 50
 
 const PROFILE_LABELS: Record<ProfileKey, string> = {
-  full_name: 'name', first_name: 'first name', last_name: 'last name', email: 'email', phone: 'phone number',
+  full_name: 'name', first_name: 'first name', last_name: 'last name', email: 'email', date_of_birth: 'date of birth', gender: 'gender', phone: 'phone number',
   location: 'location', city: 'location', headline: 'headline', linkedin: 'LinkedIn URL', github: 'GitHub URL',
   website: 'website', portfolio: 'portfolio URL', current_company: 'current role', current_title: 'current role',
   work_authorization: 'work authorization', requires_sponsorship: 'visa sponsorship', notice_period: 'notice period',

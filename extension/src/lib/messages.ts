@@ -104,6 +104,7 @@ export interface RequestMap {
   updateMemory: { payload: { id: string; changes: UpdateMemoryRequest }; response: MemoryItem }
   /** Values for `profile` fields (name, email, links...), from the user's profile. */
   getProfileValues: { payload: null; response: ProfileValues }
+  getProfileAvatar: { payload: null; response: { url: string; fileName: string } | null }
   /** Sites Ansly runs on (for the web app's settings page). */
   getSites: { payload: null; response: string[] }
   /** Turns Ansly off on a site (from the web app's settings page). */

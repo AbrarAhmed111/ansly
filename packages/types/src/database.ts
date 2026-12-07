@@ -23,6 +23,8 @@ export interface Profile {
   full_name: string | null
   headline: string | null
   email: string | null
+  date_of_birth: string | null
+  gender: string | null
   phone: string | null
   location: string | null
   summary: string | null

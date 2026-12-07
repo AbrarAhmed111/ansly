@@ -208,6 +208,8 @@ export function extractGroupQuestion(anchor: HTMLElement, controls: HTMLElement[
     [
       ['aria-labelledby', () => (group ? byIds(group, 'aria-labelledby') : '') || byIds(anchor, 'aria-labelledby')],
       ['aria-label', () => group?.getAttribute('aria-label') ?? anchor.getAttribute('aria-label') ?? ''],
+      ['label', () => containerLabel(first, controls)],
+      ['label', () => labelText(first)],
       ['legend', () => legendText(first)],
       ['container', () => containerLabel(first, controls)],
       ['surrounding', () => surroundingText(anchor, controls)],
@@ -221,6 +223,8 @@ export function extractGroupQuestion(anchor: HTMLElement, controls: HTMLElement[
 export function optionLabel(el: HTMLElement): string {
   const fromLabel = cleanText(el.getAttribute('aria-label')) || cleanText(byIds(el, 'aria-labelledby')) || cleanText(labelText(el))
   if (fromLabel) return fromLabel
+  const text = cleanText(el.getAttribute('role') ? visibleText(el) : '')
+  if (text) return text
   if (el.getAttribute('role')) return cleanText(visibleText(el))
   // <input type=radio> Yes  (text right after the input)
   const next = el.nextSibling

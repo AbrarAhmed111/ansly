@@ -101,7 +101,7 @@ function pick<T>(items: T[], label: (item: T) => string, wanted: string): T | un
 }
 
 const isChecked = (el: HTMLElement) =>
-  el instanceof HTMLInputElement ? el.checked : el.getAttribute('aria-checked') === 'true'
+  el instanceof HTMLInputElement ? el.checked : el.getAttribute('aria-checked') === 'true' || el.getAttribute('aria-pressed') === 'true'
 
 function setChecked(el: HTMLElement, checked: boolean) {
   if (isChecked(el) === checked) return
@@ -110,6 +110,10 @@ function setChecked(el: HTMLElement, checked: boolean) {
   if (el instanceof HTMLInputElement && el.checked !== checked) {
     el.checked = checked
     el.dispatchEvent(new Event('input', { bubbles: true }))
+    el.dispatchEvent(new Event('change', { bubbles: true }))
+  }
+  if (!(el instanceof HTMLInputElement) && isChecked(el) !== checked) {
+    el.setAttribute(el.hasAttribute('aria-pressed') ? 'aria-pressed' : 'aria-checked', String(checked))
     el.dispatchEvent(new Event('change', { bubbles: true }))
   }
 }
@@ -208,7 +212,8 @@ export type Snapshot =
 
 const isToggle = (el: HTMLElement) =>
   (el instanceof HTMLInputElement && (el.type === 'radio' || el.type === 'checkbox')) ||
-  ['radio', 'checkbox'].includes(el.getAttribute('role') ?? '')
+  ['radio', 'checkbox', 'switch'].includes(el.getAttribute('role') ?? '') ||
+  (el.getAttribute('role') === 'button' && el.hasAttribute('aria-pressed'))
 
 /** Records a field's current value so Undo can restore it exactly. */
 export function snapshotValue(controls: HTMLElement[]): Snapshot {

@@ -155,6 +155,18 @@ export function ApplyCard({
         return stored.ok ? stored.data : null
       },
       uploadResume: async (current, input) => {
+        if (/image\//i.test(input.accept) || /\.(?:png|jpe?g|webp)\b/i.test(input.accept)) {
+          const photo = await send('getProfileAvatar', null)
+          if (!photo.ok) return `could not access your profile photo: ${photo.error.message} ✗`
+          if (!photo.data) return 'no profile photo is set in Ansly yet ✗'
+          try {
+            return (await uploadResumeToInput(input, photo.data.url, photo.data.fileName))
+              ? 'attached your Ansly profile photo ✓'
+              : 'the page did not accept your profile photo ✗'
+          } catch (error) {
+            return `photo upload failed: ${error instanceof Error ? error.message : String(error)} ✗`
+          }
+        }
         if (!current.resume) return 'no resume file is available to upload ✗ (choose a resume the site already has, or ask the user)'
         // Every location version shares one name, so a same-named file only counts once Ansly attached it this run.
         if (current.resumeUploads > 0 && [...(input.files ?? [])].some((file) => file.name === current.resume!.fileName)) {

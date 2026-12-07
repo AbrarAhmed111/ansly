@@ -124,6 +124,15 @@ export const WORKDAY_WIDGETS = `
 </div>
 <div data-automation-id="formField-summary"><div data-automation-id="formLabel">Tell us about yourself</div><div><textarea data-automation-id="textAreaField"></textarea></div></div>`
 
+// Workable-style custom application choices and personal fields.
+export const WORKABLE = `
+<form>
+  <div class="field"><label>Are you legally authorized to work in the United States?</label><div role="group" aria-label="Are you legally authorized to work in the United States?">
+    <button type="button" aria-pressed="false">Yes</button><button type="button" aria-pressed="false">No</button></div></div>
+  <label for="dob">Date of birth</label><input id="dob" type="date">
+  <label for="gender">Gender</label><select id="gender"><option value="">Select...</option><option>Woman</option><option>Man</option><option>Non-binary</option><option>Prefer not to say</option></select>
+</form>`
+
 // LinkedIn Easy Apply step 2: selects for logistics.
 export const LINKEDIN_STEP = `
 <div role="dialog"><form>

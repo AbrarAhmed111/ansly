@@ -15,6 +15,8 @@ type Form = {
   full_name: string
   headline: string
   email: string
+  date_of_birth: string
+  gender: string
   phone: string
   location: string
   summary: string
@@ -48,6 +50,8 @@ function toForm(p: Partial<Profile> | null, fallbackEmail: string): Form {
     full_name: p?.full_name ?? '',
     headline: p?.headline ?? '',
     email: p?.email ?? fallbackEmail,
+    date_of_birth: p?.date_of_birth ?? '',
+    gender: p?.gender ?? '',
     phone: p?.phone ?? '',
     location: p?.location ?? '',
     summary: p?.summary ?? '',
@@ -145,6 +149,8 @@ export default function PersonalPage() {
           full_name: orNull(form.full_name),
           headline: orNull(form.headline),
           email: orNull(form.email),
+          date_of_birth: orNull(form.date_of_birth),
+          gender: orNull(form.gender),
           phone: orNull(form.phone),
           location: orNull(form.location),
           summary: orNull(form.summary),
@@ -404,6 +410,12 @@ export default function PersonalPage() {
             title="Application preferences"
             description="Salary, notice period, sponsorship and relocation questions are answered only from these fields. Leave one blank and Ansly will ask you instead of guessing."
           >
+            <Field label="Date of birth" htmlFor="date_of_birth">
+              <Input id="date_of_birth" type="date" value={form.date_of_birth} onChange={(e) => set('date_of_birth', e.target.value)} />
+            </Field>
+            <Field label="Gender" htmlFor="gender" help="Optional. Ansly uses this only when a form explicitly asks for it.">
+              <Input id="gender" value={form.gender} onChange={(e) => set('gender', e.target.value)} />
+            </Field>
             <Field label="Work authorization" htmlFor="work_authorization" help='e.g. "Authorized to work in the UK"'>
               <Input id="work_authorization" value={form.work_authorization} onChange={(e) => set('work_authorization', e.target.value)} />
             </Field>

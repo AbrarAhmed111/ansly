@@ -14,6 +14,7 @@ import { classifyField, classifyGroup, type FieldClassification } from './classi
 export const FIELD_SELECTOR = [
   'input', 'textarea', 'select', '[contenteditable]:not([contenteditable="false"])',
   '[role=textbox]', '[role=combobox]', '[role=radiogroup]', '[role=listbox]', '[role=radio]', '[role=checkbox]',
+  '[role=switch]', 'button[aria-pressed]',
 ].join(', ')
 
 export interface TrackedField extends FieldClassification {
@@ -95,6 +96,7 @@ export function scanAll(root: Scope, ignore?: (el: Element) => boolean, roots: S
       const el = node as HTMLElement
       if (ignore?.(el)) return
       const role = el.getAttribute('role')
+      const toggleButton = el.tagName === 'BUTTON' && el.hasAttribute('aria-pressed')
       const type = el instanceof HTMLInputElement ? el.type : ''
 
       if (type === 'radio' || role === 'radio') {
@@ -107,6 +109,13 @@ export function scanAll(root: Scope, ignore?: (el: Element) => boolean, roots: S
         checkboxGroups.set(key, [...(checkboxGroups.get(key) ?? []), el])
         return
       }
+      if (role === 'switch' || toggleButton) {
+        const container = el.closest('[role=radiogroup], [role=group], fieldset, [role=group][aria-label]')
+        const key = `radio:${container ? idFor(container as HTMLElement) : keyOf(el, 'radio')}`
+        radioGroups.set(key, [...(radioGroups.get(key) ?? []), el])
+        return
+      }
+      if ((el.tagName === 'BUTTON' && el.hasAttribute('aria-pressed')) || role === 'switch') return
       // Containers whose parts are scanned on their own.
       if (role === 'radiogroup') return
       // react-select (older versions): the role=combobox wrapper is the field, not its input.

@@ -25,6 +25,8 @@ export type ProfileKey =
   | 'first_name'
   | 'last_name'
   | 'email'
+  | 'date_of_birth'
+  | 'gender'
   | 'phone'
   | 'location'
   | 'city'

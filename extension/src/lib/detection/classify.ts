@@ -67,6 +67,8 @@ const LABEL_PROFILE: [RegExp, ProfileKey][] = [
   [/^(?:last|family|sur)\s*name$|^last name|^surname/, 'last_name'],
   [/^(?:your )?(?:full |legal )?name$|^full name/, 'full_name'],
   [/\be-?mail\b/, 'email'],
+  [/^(?:date of birth|birth date|dob)$/, 'date_of_birth'],
+  [/^gender$/, 'gender'],
   [/\b(?:phone|mobile|cell|telephone)\b/, 'phone'],
   [/\blinked\s?in\b/, 'linkedin'],
   [/\bgithub\b/, 'github'],
@@ -79,7 +81,7 @@ const LABEL_PROFILE: [RegExp, ProfileKey][] = [
 ]
 // Personal fields the profile doesn't hold: Ansly leaves them to the user.
 const LABEL_PERSONAL =
-  /^(?:your )?(?:(?:street |home |mailing )?address(?: line \d)?|state|province|region|county|zip(?: ?code)?|postal ?code|post ?code|country|date of birth|birth ?date|dob|age|middle name|password|confirm password|username|twitter(?: url)?|company|school|university|degree|gpa|start date|end date|graduation (?:date|year)|available start date)\s*[:?]?$/
+  /^(?:your )?(?:(?:street |home |mailing )?address(?: line \d)?|state|province|region|county|zip(?: ?code)?|postal ?code|post ?code|country|age|middle name|password|confirm password|username|twitter(?: url)?|company|school|university|degree|gpa|start date|end date|graduation (?:date|year)|available start date)\s*[:?]?$/
 
 /** Voluntary demographic questions: never auto-answered. */
 const EEO = /\b(gender|sex\b|race\b|racial|ethnic|ethnicity|hispanic|latin[oax]|veteran|disabilit|sexual orientation|transgender|lgbt|pronouns?)\b/i
@@ -172,6 +174,7 @@ export function classifyField(el: Element): FieldClassification {
   else if (role === 'listbox') control = 'listbox'
   else if (el instanceof HTMLInputElement && el.type === 'checkbox') control = 'checkbox'
   else if (el instanceof HTMLInputElement && el.type === 'radio') control = 'radio-group'
+  else if (role === 'switch' || (role === 'button' && el.hasAttribute('aria-pressed'))) control = 'radio-group'
   if (!control) return ignored(base(null, empty, el), 'not-a-field')
 
   const b = base(control, empty, el)
@@ -181,17 +184,20 @@ export function classifyField(el: Element): FieldClassification {
   const question = extractQuestion(el)
   b.question = question
   addLimits(b, el)
-  if (type && IGNORED_INPUT_TYPES[type]) return ignored(b, IGNORED_INPUT_TYPES[type])
   if (isDisabled(el)) return ignored(b, 'disabled')
   if (isHidden(el)) return ignored(b, 'hidden')
   if (CAPTCHA.test(attrs(el))) return ignored(b, 'captcha')
   if (role === 'searchbox') return ignored(b, 'search')
+  if (type === 'date' && profileKeyFor(el, question.text) === 'date_of_birth') {
+    return { ...b, kind: 'profile', profileKey: 'date_of_birth', eligible: false }
+  }
+  if (type && IGNORED_INPUT_TYPES[type]) return ignored(b, IGNORED_INPUT_TYPES[type])
   const text = question.text
   if (SEARCH_HINT.test(text) || SEARCH_HINT.test(el.getAttribute('name') ?? '') || SEARCH_HINT.test(el.id)) {
     // A combobox labelled "Search..." is usually a site search, not a question.
     if (control !== 'combobox' || !text || text.length < 40) return ignored(b, 'search')
   }
-  if (text && EEO.test(text) && text.length < 200) return ignored(b, 'eeo')
+  if (text && EEO.test(text) && text.length < 200 && profileKeyFor(el, text) !== 'gender') return ignored(b, 'eeo')
 
   // Choices
   if (control === 'checkbox') {
@@ -203,7 +209,7 @@ export function classifyField(el: Element): FieldClassification {
     const options = choiceOptions(el)
     const multiple = (el as HTMLSelectElement).multiple || el.getAttribute('aria-multiselectable') === 'true'
     const key = profileKeyFor(el, text)
-    if (key && !options?.length) return { ...b, kind: 'profile', profileKey: key, eligible: false }
+    if (key && key !== 'gender' && !options?.length) return { ...b, kind: 'profile', profileKey: key, eligible: false }
     return { ...b, kind: multiple ? 'choice_multi' : 'choice_single', options, eligible: false }
   }
 
@@ -255,7 +261,11 @@ export function classifyGroup(anchor: HTMLElement, controls: HTMLElement[], mult
   if (!visible.length) return ignored(b, 'hidden')
   if (controls.every(isDisabled)) return ignored(b, 'disabled')
   if (!question.text) return ignored(b, 'no-question')
-  if (EEO.test(question.text) && question.text.length < 200) return ignored(b, 'eeo')
+  if (/^gender$/i.test(question.text.trim())) return { ...b, kind: 'profile', profileKey: 'gender', eligible: false }
+  const demographicQuestion = EEO.test(question.text) && question.text.length < 200
+  const demographicField = profileKeyFor(anchor, question.text) === 'gender' || controls.some((c) => profileKeyFor(c, optionLabel(c)) === 'gender')
+  if (demographicQuestion && !demographicField) return ignored(b, 'eeo')
+  if (profileKeyFor(anchor, question.text) === 'gender') return { ...b, kind: 'profile', profileKey: 'gender', eligible: false }
   const options = controls.map(optionLabel)
   if (multiple && options.every((o) => CONSENT.test(o))) return ignored(b, 'consent')
   // Picking one of the user's uploaded resume files (LinkedIn Easy Apply) is a file choice, not a question.

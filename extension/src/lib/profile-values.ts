@@ -18,6 +18,8 @@ export function profileValues(profile: Profile | null, experiences: Experience[]
     first_name: parts.length > 1 ? parts.slice(0, -1).join(' ') : name,
     last_name: parts.length > 1 ? parts.at(-1) : undefined,
     email: profile.email ?? undefined,
+    date_of_birth: profile.date_of_birth ?? undefined,
+    gender: profile.gender ?? undefined,
     phone: profile.phone ?? undefined,
     location: profile.location ?? undefined,
     city: cityOf(profile.location),
@@ -52,4 +54,23 @@ export async function fetchProfileValues(accessToken: string, fetchImpl: typeof 
     get('experiences?select=company,title,is_current&is_current=eq.true&limit=1'),
   ])
   return profileValues(profiles[0] ?? null, experiences)
+}
+
+/** Creates a short lived download URL for the current user's private profile photo. */
+export async function fetchProfileAvatar(accessToken: string, fetchImpl: typeof fetch = fetch): Promise<{ url: string; fileName: string } | null> {
+  const response = await fetchImpl(`${SUPABASE_URL}/rest/v1/profiles?select=avatar_path&limit=1`, {
+    headers: { apikey: SUPABASE_PUBLISHABLE_KEY, Authorization: `Bearer ${accessToken}` },
+  })
+  if (!response.ok) throw new Error(`Could not load your profile photo (${response.status})`)
+  const [profile] = await response.json() as { avatar_path: string | null }[]
+  if (!profile?.avatar_path) return null
+  const signed = await fetchImpl(`${SUPABASE_URL}/storage/v1/object/sign/avatars/${profile.avatar_path.split('/').map(encodeURIComponent).join('/')}`, {
+    method: 'POST',
+    headers: { apikey: SUPABASE_PUBLISHABLE_KEY, Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ expiresIn: 120 }),
+  })
+  if (!signed.ok) throw new Error(`Could not access your profile photo (${signed.status})`)
+  const data = await signed.json() as { signedURL: string }
+  const ext = profile.avatar_path.split('.').pop()?.toLowerCase() || 'png'
+  return { url: data.signedURL.startsWith('http') ? data.signedURL : `${SUPABASE_URL}/storage/v1${data.signedURL}`, fileName: `profile-photo.${ext}` }
 }

@@ -12,7 +12,7 @@ import {
   type TabMessage,
 } from '@/lib/messages'
 import { fetchProfileSummary } from '@/lib/profile-summary'
-import { fetchProfileValues } from '@/lib/profile-values'
+import { fetchProfileAvatar, fetchProfileValues } from '@/lib/profile-values'
 import { getValidSession, isValidSession, sessionItem } from '@/lib/session'
 import { clearRun, getRun, handOffToNewTab, isActiveRun, saveRun } from '@/lib/agent/runs'
 import {
@@ -211,6 +211,7 @@ const handlers: Handlers = {
   rewrite: (payload) => apiRequest(deps, 'POST', '/api/v1/answers/rewrite', payload),
   updateMemory: ({ id, changes }) => apiRequest(deps, 'PATCH', `/api/v1/memory/${encodeURIComponent(id)}`, changes),
   getProfileValues: () => withSession(fetchProfileValues),
+  getProfileAvatar: () => withSession(fetchProfileAvatar),
   getConnection: async () => ok(await connection()),
   getProfileSummary: () => withSession(fetchProfileSummary),
   async connect(session: ExtensionSession) {
