@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { scanAll } from '../detection/scan'
+import { executeActions } from '../agent/execute'
 import { diagnostics } from '../diagnostics'
 import { fillChoice, fillField, hasValue, restoreValue, snapshotValue } from '../fill'
 import { profileValues } from '../profile-values'
@@ -59,6 +60,21 @@ describe('filling choices', () => {
     const f = field(/relocate/)
     expect(await fillChoice(f.controls, 'No', f.options)).toBe(true)
     expect(radios[1]!.getAttribute('aria-checked')).toBe('true')
+  })
+
+  it('selects the requested pressed button in a segmented yes/no group', async () => {
+    document.body.innerHTML = `<form><div><label>Do you have experience in React?</label>
+      <div role="group"><button type="button" aria-pressed="false">YES</button><button type="button" aria-pressed="false">NO</button></div>
+    </div></form>`
+    const f = field(/experience in React/)
+    f.controls.forEach((el) => el.addEventListener('click', () => {
+      f.controls.forEach((button) => button.setAttribute('aria-pressed', String(button === el)))
+    }))
+    const result = await executeActions([{ type: 'select', index: 0, value: 'YES', reason: '' }], {
+      elements: [f.controls[0]!], uploadResume: async () => '', sleep: async () => {},
+    })
+    expect(result.results[0]).toContain('selected "YES" ✓')
+    expect(f.controls.map((el) => el.getAttribute('aria-pressed'))).toEqual(['true', 'false'])
   })
 
   it('reports options it cannot find', async () => {

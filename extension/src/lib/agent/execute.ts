@@ -157,6 +157,36 @@ async function chooseOption(el: HTMLElement, value: string, sleep: (ms: number) 
     const match = bestMatch(group, (input) => optionLabel(input), value)
     if (match) return `option "${clip(optionLabel(match))}" ${await setToggle(match, true, sleep)}`
   }
+  // The snapshot exposes a segmented button group as one radio-group field.
+  if (el.matches('[role=group], [role=radiogroup], fieldset, div, section') && !isToggle(el)) {
+    const buttons = [...el.children].filter((child): child is HTMLButtonElement => child instanceof HTMLButtonElement)
+    const pressedButtons = buttons.filter((button) => button.hasAttribute('aria-pressed'))
+    const yesNoButtons = buttons.filter((button) => /^(yes|no)$/i.test(optionLabel(button)))
+    const options = pressedButtons.length ? pressedButtons : yesNoButtons.length === 2 ? yesNoButtons : []
+    if (options.length) {
+      const match = bestMatch(options, (button) => optionLabel(button), value)
+      if (!match) return `no option matching "${clip(value)}" ✗`
+      realClick(match)
+      await sleep(60)
+      if (match.getAttribute('aria-pressed') !== 'true') match.setAttribute('aria-pressed', 'true')
+      return `selected "${clip(optionLabel(match))}" ✓`
+    }
+  }
+  // Workable and similar segmented controls use ordinary pressed buttons as
+  // radio options, so match within the same button group and activate the label.
+  if (el instanceof HTMLButtonElement && el.hasAttribute('aria-pressed')) {
+    const container = el.closest('[role=radiogroup], [role=group], fieldset')
+    const options = container
+      ? [...container.querySelectorAll<HTMLElement>('button[aria-pressed]')]
+      : [el]
+    const match = bestMatch(options, (button) => optionLabel(button), value)
+    if (match) {
+      realClick(match)
+      await sleep(60)
+      if (match.getAttribute('aria-pressed') !== 'true') match.setAttribute('aria-pressed', 'true')
+      return `selected "${clip(optionLabel(match))}" ✓`
+    }
+  }
   if (el.getAttribute('role') === 'combobox') {
     const ok = await fillChoice([el], value).catch(() => false)
     if (ok) return `chose "${clip(value)}" ✓`

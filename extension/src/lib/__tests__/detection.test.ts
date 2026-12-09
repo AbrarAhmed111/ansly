@@ -211,6 +211,13 @@ describe('field detection across sites', () => {
     ])
   })
 
+  it('detects pressed yes/no buttons when the question is a sibling of the group', () => {
+    load(`<form><div class="question"><label>Do you have experience in Node?</label>
+      <div role="group"><button type="button" aria-pressed="false">YES</button><button type="button" aria-pressed="false">NO</button></div>
+    </div></form>`)
+    expect(kinds()).toEqual(['choice_single: Do you have experience in Node? (YES/NO)'])
+  })
+
   it('open shadow roots', () => {
     load('<div id="host"></div>')
     const shadow = document.getElementById('host')!.attachShadow({ mode: 'open' })

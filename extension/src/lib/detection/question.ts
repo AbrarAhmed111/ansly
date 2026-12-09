@@ -212,6 +212,8 @@ export function extractGroupQuestion(anchor: HTMLElement, controls: HTMLElement[
       ['label', () => labelText(first)],
       ['legend', () => legendText(first)],
       ['container', () => containerLabel(first, controls)],
+      // Segmented controls often have a sibling question label immediately
+      // before a [role=group] wrapper, without a fieldset or explicit ARIA name.
       ['surrounding', () => surroundingText(anchor, controls)],
       ['name', () => humanizeName(first.getAttribute('name'))],
     ],
@@ -225,6 +227,9 @@ export function optionLabel(el: HTMLElement): string {
   if (fromLabel) return fromLabel
   const text = cleanText(el.getAttribute('role') ? visibleText(el) : '')
   if (text) return text
+  if (el instanceof HTMLButtonElement || el.getAttribute('aria-pressed') !== null) {
+    return cleanText(el.innerText || el.textContent || '')
+  }
   if (el.getAttribute('role')) return cleanText(visibleText(el))
   // <input type=radio> Yes  (text right after the input)
   const next = el.nextSibling

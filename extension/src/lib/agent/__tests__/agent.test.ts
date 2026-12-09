@@ -68,6 +68,47 @@ describe('snapshotPage', () => {
 })
 
 describe('executeActions', () => {
+  it('shows segmented pressed-button groups as selectable choices', async () => {
+    document.body.innerHTML = `<form><div><label>Are you comfortable working in a Full-Time Onsite role?</label>
+      <div role="group"><button type="button" aria-pressed="false">YES</button><button type="button" aria-pressed="false">NO</button></div>
+    </div></form>`
+    const snap = snapshotPage(document)
+    const questionLine = snap.text.split('\n').find((line) => /^\[\d+\]/.test(line) && line.includes('Full-Time Onsite')) ?? ''
+    expect(questionLine).toContain('radio-group')
+    expect(questionLine).toContain('options=["YES","NO"]')
+    const index = Number(/^\[(\d+)\]/.exec(questionLine)![1])
+    const group = snap.elements[index]!
+    group.querySelectorAll('button').forEach((button) => button.addEventListener('click', () => {
+      group.querySelectorAll('button').forEach((option) => option.setAttribute('aria-pressed', String(option === button)))
+    }))
+    const { results } = await executeActions([{ type: 'select', index, value: 'YES', reason: '' }], {
+      elements: snap.elements, uploadResume: async () => '', sleep: noSleep,
+    })
+    expect(results[0]).toContain('selected "YES" ✓')
+    expect(group.querySelector('button')?.getAttribute('aria-pressed')).toBe('true')
+  })
+
+  it('shows plain unannotated Yes/No buttons as a selectable field', async () => {
+    document.body.innerHTML = `<form><div><label>Do you have at least 3 years of professional experience?</label>
+      <div><button type="button">YES</button><button type="button">NO</button></div>
+    </div></form>`
+    const snap = snapshotPage(document)
+    const line = snap.text.split('\n').find((item) => /^\[\d+\]/.test(item) && item.includes('professional experience')) ?? ''
+    expect(line).toContain('radio-group')
+    expect(line).toContain('options=["YES","NO"]')
+    const index = Number(/^\[(\d+)\]/.exec(line)![1])
+    const group = snap.elements[index]!
+    const buttons = [...group.querySelectorAll('button')]
+    buttons.forEach((button) => button.addEventListener('click', () => {
+      buttons.forEach((option) => option.setAttribute('aria-pressed', String(option === button)))
+    }))
+    const { results } = await executeActions([{ type: 'select', index, value: 'YES', reason: '' }], {
+      elements: snap.elements, uploadResume: async () => '', sleep: noSleep,
+    })
+    expect(results[0]).toContain('selected "YES" ✓')
+    expect(buttons[0]!.getAttribute('aria-pressed')).toBe('true')
+  })
+
   it('fills, selects and checks, reporting each result', async () => {
     document.body.innerHTML = `
       <label for="name">Name</label><input id="name">

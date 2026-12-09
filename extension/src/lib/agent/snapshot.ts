@@ -35,8 +35,9 @@ export interface SnapshotOptions {
 const INTERACTIVE = [
   'a[href]', 'button', 'input:not([type=hidden])', 'textarea', 'select', 'summary',
   '[role=button]', '[role=link]', '[role=checkbox]', '[role=radio]', '[role=switch]', '[role=combobox]',
+  '[role=group]',
   '[role=option]', '[role=menuitem]', '[role=menuitemradio]', '[role=tab]', '[role=textbox]',
-  '[contenteditable]:not([contenteditable="false"])', '[tabindex]:not([tabindex="-1"])[onclick]',
+  '[contenteditable]:not([contenteditable="false"])', 'button[aria-pressed]', 'button', '[tabindex]:not([tabindex="-1"])[onclick]',
 ].join(', ')
 const CONTEXT_TEXT = 'h1, h2, h3, legend, [role=heading], [role=alert], [aria-live=assertive], [aria-live=polite], [class*="error" i]:not(input):not(select):not(textarea), [class*="alert" i]'
 const CLICKABLE_CONTAINER = 'a[href], button, [role=button], [role=link], [role=option], [role=menuitem], [role=tab]'
@@ -146,7 +147,8 @@ const isField = (el: HTMLElement) =>
 
 const isToggleControl = (el: HTMLElement) =>
   (el instanceof HTMLInputElement && (el.type === 'radio' || el.type === 'checkbox')) ||
-  ['radio', 'checkbox', 'switch'].includes(el.getAttribute('role') ?? '')
+  ['radio', 'checkbox', 'switch'].includes(el.getAttribute('role') ?? '') ||
+  el instanceof HTMLButtonElement && el.hasAttribute('aria-pressed')
 
 /** The name a person sees for a control: a field's question, an option's label, a button's text. */
 export function controlName(el: HTMLElement): string {
@@ -184,8 +186,27 @@ function describe(el: HTMLElement, starred: boolean): string {
   const kind = kindOf(el)
   const parts: string[] = [kind]
   const role = el.getAttribute('role')
+  const pressedOptions = el.matches('[role=group], [role=radiogroup], fieldset')
+    ? [...el.querySelectorAll<HTMLElement>('button[aria-pressed]')]
+    : []
+  const localButtons = el.matches('div, section')
+    ? [...el.children].filter((child): child is HTMLButtonElement => child instanceof HTMLButtonElement)
+    : []
+  const plainYesNo = localButtons.filter((button) => /^(yes|no)$/i.test(optionLabel(button)))
+  const choiceButtons = pressedOptions.length ? pressedOptions : plainYesNo.length === 2 ? plainYesNo : []
+  if (choiceButtons.length) {
+    const question = extractGroupQuestion(el, choiceButtons).text
+    parts[0] = 'radio-group'
+    parts.push(quote(clip(question, MAX_NAME)))
+    parts.push(`options=[${choiceButtons.map((option) => quote(clip(optionLabel(option), 60))).join(',')}]`)
+    if (choiceButtons.some((option) => option.getAttribute('aria-pressed') === 'true')) parts.push('checked')
+    if (choiceButtons.every((option) => (option as HTMLButtonElement).disabled)) parts.push('disabled')
+    parts.push(`@${regionOf(el)}`)
+    return parts.join(' ')
+  }
   const toggle = (el instanceof HTMLInputElement && (el.type === 'radio' || el.type === 'checkbox')) ||
-    role === 'radio' || role === 'checkbox' || role === 'switch'
+    role === 'radio' || role === 'checkbox' || role === 'switch' ||
+    el instanceof HTMLButtonElement && el.hasAttribute('aria-pressed')
 
   if (toggle) {
     parts.push(quote(clip(optionLabel(el), MAX_NAME) || fieldName(el)))
@@ -193,7 +214,7 @@ function describe(el: HTMLElement, starred: boolean): string {
     const root = el.getRootNode() as Document | ShadowRoot
     const group = name
       ? [...root.querySelectorAll<HTMLInputElement>(`input[name="${name.replace(/["\\]/g, '\\$&')}"]`)]
-      : [...(el.closest('[role=radiogroup], [role=group], fieldset')?.querySelectorAll<HTMLElement>('[role=radio], [role=checkbox], input[type=radio], input[type=checkbox]') ?? [])]
+      : [...(el.closest('[role=radiogroup], [role=group], fieldset')?.querySelectorAll<HTMLElement>('[role=radio], [role=checkbox], input[type=radio], input[type=checkbox], button[aria-pressed]') ?? [])]
     if (group.length > 1 || el.closest('fieldset, [role=radiogroup], [role=group]')) {
       try {
         const question = extractGroupQuestion(el, group.length ? group : [el]).text
@@ -202,7 +223,8 @@ function describe(el: HTMLElement, starred: boolean): string {
         // No group question: the option label alone.
       }
     }
-    const checked = el instanceof HTMLInputElement ? el.checked : el.getAttribute('aria-checked') === 'true'
+    const checked = el instanceof HTMLInputElement ? el.checked :
+      el.getAttribute('aria-checked') === 'true' || el.getAttribute('aria-pressed') === 'true'
     parts.push(checked ? 'checked' : 'unchecked')
   } else if (isField(el)) {
     parts.push(quote(fieldName(el)))
@@ -342,6 +364,24 @@ export function snapshotPage(doc: Document, options: SnapshotOptions = {}): Page
       candidates.push(el)
     }
   }
+  // Plain segmented Yes/No widgets may have no ARIA roles or pressed state.
+  // Add their local button wrapper as one selectable field for the agent.
+  for (const root of roots) {
+    for (const button of root.querySelectorAll<HTMLButtonElement>('button')) {
+      const parent = button.parentElement
+      if (!parent || candidates.includes(parent)) continue
+      const buttons = [...parent.children].filter((child): child is HTMLButtonElement => child instanceof HTMLButtonElement)
+      if (buttons.length !== 2 || !buttons.some((b) => /^yes$/i.test(optionLabel(b))) || !buttons.some((b) => /^no$/i.test(optionLabel(b)))) continue
+      if (!visible(parent, layout) || !extractGroupQuestion(parent, buttons).text) continue
+      candidates.push(parent)
+    }
+  }
+  candidates = candidates.filter((el) => {
+    const parent = el.parentElement
+    return !(el instanceof HTMLButtonElement && parent && candidates.some((candidate) =>
+      candidate !== el && candidate.contains(el) && [...candidate.children].filter((child) => child instanceof HTMLButtonElement).length === 2,
+    ))
+  })
   if (candidates.length > maxElements) {
     const ranked = candidates.map((el, order) => ({ el, order, rank: priority(el) }))
     ranked.sort((a, b) => a.rank - b.rank || a.order - b.order)

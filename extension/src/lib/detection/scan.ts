@@ -14,7 +14,7 @@ import { classifyField, classifyGroup, type FieldClassification } from './classi
 export const FIELD_SELECTOR = [
   'input', 'textarea', 'select', '[contenteditable]:not([contenteditable="false"])',
   '[role=textbox]', '[role=combobox]', '[role=radiogroup]', '[role=listbox]', '[role=radio]', '[role=checkbox]',
-  '[role=switch]', 'button[aria-pressed]',
+  '[role=switch]', 'button[aria-pressed]', 'button',
 ].join(', ')
 
 export interface TrackedField extends FieldClassification {
@@ -103,6 +103,32 @@ export function scanAll(root: Scope, ignore?: (el: Element) => boolean, roots: S
         const key = keyOf(el, 'radio')
         radioGroups.set(key, [...(radioGroups.get(key) ?? []), el])
         return
+      }
+      // Segmented yes/no controls (including Workable application questions) are
+      // commonly exposed as pressed buttons instead of ARIA radio options.
+      // Group buttons only when the surrounding group has a clear question label.
+      if (toggleButton) {
+        const container = el.closest('[role=radiogroup], [role=group], fieldset') as HTMLElement | null
+        if (container) {
+          const key = `radio:${idFor(container)}`
+          radioGroups.set(key, [...(radioGroups.get(key) ?? []), el])
+          return
+        }
+      }
+      // Some Workable forms render segmented answers as plain buttons without
+      // ARIA state. Recognize a local Yes/No pair by its visible labels.
+      if (el instanceof HTMLButtonElement && !el.hasAttribute('aria-pressed')) {
+        const parent = el.parentElement
+        const choices = parent ? [...parent.children].filter((child): child is HTMLButtonElement => child instanceof HTMLButtonElement) : []
+        const labels = choices.map((button) => button.innerText.trim().toLowerCase())
+        if (choices.length === 2 && labels.includes('yes') && labels.includes('no')) {
+          const question = classifyGroup(parent!, choices, false)
+          if (question.question.text) {
+            const key = `radio:${idFor(parent!)}`
+            radioGroups.set(key, choices)
+            return
+          }
+        }
       }
       if (type === 'checkbox' || role === 'checkbox') {
         const key = keyOf(el, 'checkbox')
